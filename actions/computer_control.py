@@ -524,6 +524,58 @@ _RISKY_UI_INTENT = re.compile(
 )
 
 
+_MESSAGING_WINDOW = re.compile(
+    r"whatsapp|telegram|discord|slack|microsoft teams|signal|skype|messenger|"
+    r"wechat|viber|line",
+    re.IGNORECASE,
+)
+_TERMINAL_WINDOW = re.compile(
+    r"windows terminal|powershell|command prompt|cmd\\.exe|\\bterminal\\b|"
+    r"\\bbash\\b|\\bzsh\\b|\\bwsl\\b",
+    re.IGNORECASE,
+)
+_RUN_WINDOW = re.compile(r"^\\s*run\\s*$", re.IGNORECASE)
+
+
+def _active_window_title() -> str:
+    """Read the foreground window title when the platform exposes it."""
+    if not _PYAUTOGUI:
+        return ""
+    try:
+        window = pyautogui.getActiveWindow()
+        return str(getattr(window, "title", "") or "") if window else ""
+    except Exception:
+        return ""
+
+
+def _needs_text_confirmation(window_title: str, text: str) -> bool:
+    title = str(window_title or "")
+    body = str(text or "")
+    return bool(
+        _MESSAGING_WINDOW.search(title)
+        or _TERMINAL_WINDOW.search(title)
+        or _RUN_WINDOW.search(title)
+        or "\\n" in body
+        or "\\r" in body
+    )
+
+
+def _needs_hotkey_confirmation(keys) -> bool:
+    normalized = {str(key).strip().casefold() for key in (keys or [])}
+    risky = (
+        {"alt", "f4"},
+        {"ctrl", "w"},
+        {"ctrl", "q"},
+        {"ctrl", "shift", "w"},
+        {"ctrl", "shift", "delete"},
+        {"shift", "delete"},
+        {"ctrl", "enter"},
+        {"ctrl", "shift", "enter"},
+        {"win", "r"},
+    )
+    return "delete" in normalized or any(normalized == combo for combo in risky)
+
+
 def _needs_ui_confirmation(description: str) -> bool:
     raw = str(description or "").strip().casefold()
     if _RISKY_UI_INTENT.search(raw):
@@ -606,13 +658,37 @@ def computer_control(
     try:
 
         if action == "type":
-            return _type(params.get("text", ""))
+            text = str(params.get("text") or "")
+            window_title = _active_window_title()
+            if _needs_text_confirmation(window_title, text):
+                return confirm.request(
+                    key=f"computer-control:type:{window_title[:80] or 'multiline'}",
+                    title="Type text into an active communication or command window",
+                    detail=(
+                        f"Active window: {window_title or 'unknown'}\n"
+                        f"Text to type:\n{text[:1200]}"
+                        + ("\n… [truncated]" if len(text) > 1200 else "")
+                    ),
+                    run=lambda value=text: _type(value),
+                )
+            return _type(text)
 
         if action == "smart_type":
-            return _smart_type(
-                params.get("text", ""),
-                clear_first=params.get("clear_first", True),
-            )
+            text = str(params.get("text") or "")
+            window_title = _active_window_title()
+            if _needs_text_confirmation(window_title, text):
+                return confirm.request(
+                    key=f"computer-control:smart-type:{window_title[:80] or 'multiline'}",
+                    title="Type text into an active communication or command window",
+                    detail=(
+                        f"Active window: {window_title or 'unknown'}\n"
+                        f"Text to type:\n{text[:1200]}"
+                        + ("\n… [truncated]" if len(text) > 1200 else "")
+                    ),
+                    run=lambda value=text, clear=params.get("clear_first", True):
+                        _smart_type(value, clear_first=clear),
+                )
+            return _smart_type(text, clear_first=params.get("clear_first", True))
 
         if action in ("click", "left_click", "double_click", "right_click"):
             button = "right" if action == "right_click" else "left"
@@ -639,24 +715,33 @@ def computer_control(
             )
 
         if action == "hotkey":
-            raw  = params.get("keys", "")
+            raw = params.get("keys", "")
             keys = [k.strip() for k in raw.split("+")] if isinstance(raw, str) else raw
-            if any(str(k).casefold() in ("enter", "return") for k in keys):
+            if _needs_hotkey_confirmation(keys):
                 return confirm.request(
-                    key="computer-control:hotkey-enter",
-                    title="Press Enter in the active window",
-                    detail="This key combination may submit a form, send a message, or confirm a transaction.",
+                    key=f"computer-control:hotkey:{'+'.join(str(k) for k in keys)[:80]}",
+                    title="Send a potentially destructive keyboard shortcut",
+                    detail=(
+                        f"Shortcut: {' + '.join(str(k) for k in keys)}\n"
+                        "This may close an application, delete a selected item, submit a form, "
+                        "or open a command launcher."
+                    ),
                     run=lambda ks=tuple(keys): _hotkey(*ks) or "Key combination sent.",
                 )
             return _hotkey(*keys)
 
         if action == "press":
             key = str(params.get("key", "enter"))
-            if key.casefold() in ("enter", "return"):
+            if key.casefold() in ("enter", "return", "delete", "del"):
+                is_enter = key.casefold() in ("enter", "return")
                 return confirm.request(
-                    key="computer-control:press-enter",
-                    title="Press Enter in the active window",
-                    detail="The focused application may submit a form, send a message, or confirm a transaction.",
+                    key=f"computer-control:press:{key.casefold()}",
+                    title=("Press Enter in the active window" if is_enter else "Delete the selected item or text"),
+                    detail=(
+                        "The focused application may submit a form, send a message, or confirm a transaction."
+                        if is_enter else
+                        "The focused application may delete a selected file, message, or other item."
+                    ),
                     run=lambda k=key: (_press(k), f"Pressed {k}.")[1],
                 )
             return _press(key)
@@ -671,7 +756,20 @@ def computer_control(
             return outcome.untrusted("clipboard", _clipboard_get())
 
         if action == "paste":
-            return _clipboard_paste(params.get("text", ""))
+            text = str(params.get("text") or "")
+            window_title = _active_window_title()
+            if _needs_text_confirmation(window_title, text):
+                return confirm.request(
+                    key=f"computer-control:paste:{window_title[:80] or 'multiline'}",
+                    title="Paste text into an active communication or command window",
+                    detail=(
+                        f"Active window: {window_title or 'unknown'}\n"
+                        f"Text to paste:\n{text[:1200]}"
+                        + ("\n… [truncated]" if len(text) > 1200 else "")
+                    ),
+                    run=lambda value=text: _clipboard_paste(value),
+                )
+            return _clipboard_paste(text)
 
         if action == "screenshot":
             return _screenshot(params.get("path"))
