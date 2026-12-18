@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from actions import file_controller, file_processor
 from core.sensitive_files import sensitive_file_reason
+from core.code_checks import Protection
 
 
 class SensitiveFileReadTests(unittest.TestCase):
@@ -33,6 +34,20 @@ class SensitiveFileReadTests(unittest.TestCase):
             firefox_logins.write_text("private-login-data", encoding="utf-8")
             self.assertIn("credential store", sensitive_file_reason(chrome_cookies))
             self.assertIn("credential store", sensitive_file_reason(firefox_logins))
+
+    def test_project_protection_excludes_credential_store_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            protection = Protection(Path(tmp))
+            for rel in (
+                ".ssh/known_hosts",
+                ".aws/credentials",
+                ".config/gcloud/application_default_credentials.json",
+                ".npmrc",
+                "Browser/Cookies",
+                "Browser/Profile/Login Data",
+            ):
+                with self.subTest(path=rel):
+                    self.assertTrue(protection.reason(rel), rel)
 
     def test_allows_ordinary_source_files(self):
         with tempfile.TemporaryDirectory() as tmp:
