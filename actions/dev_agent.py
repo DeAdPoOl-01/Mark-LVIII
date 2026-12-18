@@ -920,11 +920,11 @@ def _scan(folder: Path) -> tuple[list[str], dict[str, str], dict[str, str]]:
     out of one, and the model writes them that way."""
     import os
     from core.code_checks import Protection
+    folder = Path(folder).resolve()
     protection = Protection(folder)
     tree: list[str] = []
     texts: dict[str, str] = {}
     outlines: dict[str, str] = {}
-    folder = Path(folder).resolve()
     for root, dirs, files in os.walk(folder):
         dirs[:] = sorted(
             d for d in dirs
