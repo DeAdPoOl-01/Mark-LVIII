@@ -63,6 +63,7 @@ class ComputerControlGateTests(unittest.TestCase):
         message = "Please send this exact message"
         with (
             patch.object(control, "_active_window_title", return_value="Telegram — Alex"),
+            patch.object(control, "_active_input_safety", return_value="safe"),
             patch.object(control.confirm, "request", return_value="pending") as gate,
             patch.object(control, "_type") as type_text,
         ):
@@ -73,10 +74,37 @@ class ComputerControlGateTests(unittest.TestCase):
         self.assertIn(message, gate.call_args.kwargs["detail"])
         type_text.assert_not_called()
 
+    def test_direct_typing_is_refused_for_a_protected_focused_field(self):
+        with (
+            patch.object(control, "_active_input_safety", return_value="protected"),
+            patch.object(control, "confirm") as confirmation,
+            patch.object(control, "_type") as type_text,
+        ):
+            result = control.computer_control({
+                "action": "type",
+                "text": "sensitive-value",
+            })
+        self.assertIn("must type into it manually", str(result))
+        confirmation.request.assert_not_called()
+        type_text.assert_not_called()
+
+    def test_direct_typing_requires_confirmation_when_focus_cannot_be_verified(self):
+        with (
+            patch.object(control, "_active_window_title", return_value="Notepad"),
+            patch.object(control, "_active_input_safety", return_value="unknown"),
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+            patch.object(control, "_type") as type_text,
+        ):
+            result = control.computer_control({"action": "type", "text": "ordinary text"})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        type_text.assert_not_called()
+
     def test_paste_in_terminal_requires_confirmation(self):
         command = "Remove-Item important.txt"
         with (
             patch.object(control, "_active_window_title", return_value="Windows PowerShell"),
+            patch.object(control, "_active_input_safety", return_value="safe"),
             patch.object(control.confirm, "request", return_value="pending") as gate,
             patch.object(control, "_clipboard_paste") as paste,
         ):
