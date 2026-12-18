@@ -1020,6 +1020,30 @@ def _chord_windows(parts: list) -> bool:
         return False
 
 
+_RISKY_SHORTCUTS = (
+    {"alt", "f4"},
+    {"ctrl", "w"},
+    {"ctrl", "q"},
+    {"ctrl", "shift", "w"},
+    {"ctrl", "shift", "delete"},
+    {"shift", "delete"},
+    {"ctrl", "enter"},
+    {"ctrl", "shift", "enter"},
+    {"win", "r"},
+    {"winleft", "r"},
+    {"winright", "r"},
+    {"ctrl", "alt", "t"},
+)
+
+
+def _requires_confirmation(parts: list[str]) -> bool:
+    keys = {str(part).casefold() for part in parts}
+    return (
+        bool(keys & {"enter", "return", "delete", "del"})
+        or any(keys == shortcut for shortcut in _RISKY_SHORTCUTS)
+    )
+
+
 def press(keys: str, *, presses: int = 1) -> Act:
     """A key or a chord: "enter", "esc", "ctrl+s", "alt+tab", "ctrl+shift+n"."""
     ok, why = available()
@@ -1031,6 +1055,12 @@ def press(keys: str, *, presses: int = 1) -> Act:
         return _fail("press", "no key was given")
     if _self_has_keyboard():
         return _fail("press", SELF_FOCUS, target="+".join(parts))
+    if _requires_confirmation(parts):
+        return _fail(
+            "press",
+            "this key or shortcut may submit, delete, close an application, or open a command launcher; use the confirmation-gated computer_control action",
+            target="+".join(parts),
+        )
 
     presses = max(1, min(50, int(presses or 1)))
     try:
@@ -1115,6 +1145,33 @@ def type_text(text: str, *, target: Optional[Target] = None,
         time.sleep(HOVER_S)
     elif _self_has_keyboard():
         return _fail("type", SELF_FOCUS)
+    else:
+        # A target-less type call must prove the focused control is a normal
+        # text field. A password/payment/identity control or degraded tree is
+        # never overridden by this lower-level actuator.
+        try:
+            from core import screenview
+            view = screenview.look()
+            focused = [element for element in view.elements if element.focused]
+            if any(element.protected for element in focused):
+                return _fail(
+                    "type",
+                    "the focused control is a protected password, payment or identity field; the user must type into it manually",
+                )
+            if view.degraded or not focused:
+                return _fail(
+                    "type",
+                    "the focused field cannot be verified; target a visible accessible text field first",
+                )
+            if not any(element.role in (
+                screenview.ROLE_EDIT, screenview.ROLE_COMBOBOX, screenview.ROLE_TEXT
+            ) for element in focused):
+                return _fail(
+                    "type",
+                    "the focused control is not a verified text-entry field",
+                )
+        except Exception:
+            return _fail("type", "the focused field could not be checked safely")
 
     if clear_first:
         if target is None:
