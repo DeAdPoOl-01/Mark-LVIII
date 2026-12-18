@@ -82,6 +82,8 @@ class BrowserUrlSafetyTests(unittest.TestCase):
         self.assertTrue(browser_control._needs_browser_confirmation("OK"))
         self.assertTrue(browser_control._needs_browser_confirmation("Да"))
         self.assertFalse(browser_control._needs_browser_confirmation("Settings"))
+        self.assertTrue(browser_control._needs_browser_confirmation("Install application"))
+        self.assertTrue(browser_control._needs_browser_confirmation("Save changes"))
 
     def test_sensitive_browser_fields_are_classified(self):
         for target in ("password", "OTP code", "CVV", "tasdiqlash kodi"):
