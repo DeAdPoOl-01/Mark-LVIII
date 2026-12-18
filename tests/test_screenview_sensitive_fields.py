@@ -1,0 +1,75 @@
+"""Accessibility snapshots must never expose sensitive non-password fields."""
+
+import unittest
+from types import SimpleNamespace
+
+from core import screenact, screenview
+
+
+class _Info:
+    def __init__(self, name="Card number", automation_id="", value="4111111111111111",
+                 password=False, help_text=""):
+        self.rectangle = SimpleNamespace(left=10, top=10, right=210, bottom=50)
+        self.visible = True
+        self.name = name
+        self.control_type = "Edit"
+        self.enabled = True
+        self.automation_id = automation_id
+        self.help_text = help_text
+        self.rich_text = value
+        self.element = SimpleNamespace(CurrentIsPassword=password)
+
+
+class ScreenviewSensitiveFieldTests(unittest.TestCase):
+    def test_financial_and_identity_field_labels_are_sensitive(self):
+        for label in (
+            "Card number",
+            "Credit card",
+            "CVV",
+            "Bank account number",
+            "Verification code",
+            "Номер карты",
+            "Код подтверждения",
+            "Tasdiqlash kodi",
+            "JSHSHIR",
+        ):
+            with self.subTest(label=label):
+                self.assertTrue(screenview._is_sensitive_field_hint(label))
+
+    def test_sensitive_uia_field_value_is_not_exposed(self):
+        element = screenview._element_from_uia(_Info(), eid=1, depth=1, scale=1.0)
+        self.assertIsNotNone(element)
+        self.assertTrue(element.protected)
+        self.assertEqual(element.value, "")
+
+    def test_sensitive_automation_id_is_also_redacted(self):
+        info = _Info(name="Edit", automation_id="cc-number")
+        element = screenview._element_from_uia(info, eid=2, depth=1, scale=1.0)
+        self.assertIsNotNone(element)
+        self.assertTrue(element.protected)
+        self.assertEqual(element.value, "")
+
+    def test_operating_system_password_flag_remains_protected(self):
+        info = _Info(name="Edit", automation_id="input-1", password=True)
+        element = screenview._element_from_uia(info, eid=3, depth=1, scale=1.0)
+        self.assertIsNotNone(element)
+        self.assertTrue(element.protected)
+        self.assertEqual(element.value, "")
+
+    def test_ordinary_edit_field_value_remains_available(self):
+        info = _Info(name="Search", automation_id="search-box", value="cats")
+        element = screenview._element_from_uia(info, eid=4, depth=1, scale=1.0)
+        self.assertIsNotNone(element)
+        self.assertFalse(element.protected)
+        self.assertEqual(element.value, "cats")
+
+    def test_screenact_refuses_to_type_into_a_sensitive_field(self):
+        element = screenview._element_from_uia(_Info(), eid=5, depth=1, scale=1.0)
+        point, refusal = screenact._resolve(element, "type", for_typing=True)
+        self.assertIsNone(point)
+        self.assertIsNotNone(refusal)
+        self.assertIn("user has to type", refusal.reason)
+
+
+if __name__ == "__main__":
+    unittest.main()
