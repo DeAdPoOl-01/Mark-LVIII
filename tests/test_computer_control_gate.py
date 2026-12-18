@@ -166,6 +166,8 @@ class ComputerControlGateTests(unittest.TestCase):
         secret = "private text that should not appear in logs"
         output = io.StringIO()
         with (
+            patch.object(control, "_active_input_safety", return_value="safe"),
+            patch.object(control, "_active_window_title", return_value="Notepad"),
             patch.object(control, "_type", return_value=f"Typed {len(secret)} characters."),
             contextlib.redirect_stdout(output),
         ):
