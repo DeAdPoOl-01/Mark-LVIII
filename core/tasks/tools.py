@@ -236,7 +236,7 @@ class TaskTools:
         return outcome.untrusted("web", "\n".join(lines))
 
     def _notes(self, args: dict) -> str:
-        path = self.workdir / "notes.md"
+        path = _inside(self.workdir, "notes.md")
         if str(args.get("action") or "read").lower() == "add":
             text = " ".join(str(args.get("text") or "").split())
             if not text:
