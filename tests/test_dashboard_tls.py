@@ -15,6 +15,8 @@ from dashboard.server import (
     MAX_PENDING_COMMANDS,
     _DEVICE_TOKEN_TTL_SECONDS,
     _Throttle,
+    _open_upload_target,
+    _safe_upload_name,
     _LOGIN_MAX_TRIES,
 )
 
@@ -56,6 +58,53 @@ class DashboardTlsTests(unittest.TestCase):
         )
         self.assertEqual(_websocket_token_from_header("other, abc"), "")
         self.assertEqual(_websocket_token_from_header("jarvis"), "")
+
+    def test_upload_filename_is_reduced_to_a_safe_basename(self):
+        self.assertEqual(_safe_upload_name("../../private.txt"), "private.txt")
+        self.assertEqual(_safe_upload_name(r"..\\..\\private.txt"), "private.txt")
+        self.assertEqual(_safe_upload_name(""), "upload")
+
+    def test_upload_creation_never_overwrites_existing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            existing = root / "report.txt"
+            existing.write_text("keep me", encoding="utf-8")
+            target, stream = _open_upload_target(root, "report.txt")
+            with stream:
+                stream.write(b"new upload")
+            self.assertEqual(existing.read_text(encoding="utf-8"), "keep me")
+            self.assertEqual(target.name, "report_1.txt")
+            self.assertEqual(target.read_bytes(), b"new upload")
+
+    def test_upload_creation_does_not_follow_existing_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            victim = root / "victim.txt"
+            victim.write_text("untouched", encoding="utf-8")
+            link = root / "payload.txt"
+            try:
+                link.symlink_to(victim)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this runner")
+            target, stream = _open_upload_target(root, "payload.txt")
+            with stream:
+                stream.write(b"safe")
+            self.assertEqual(victim.read_text(encoding="utf-8"), "untouched")
+            self.assertEqual(target.name, "payload_1.txt")
+            self.assertEqual(target.read_bytes(), b"safe")
+
+    def test_upload_directory_symlink_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real = root / "real"
+            real.mkdir()
+            link = root / "linked"
+            try:
+                link.symlink_to(real, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("Directory symlink creation is unavailable on this runner")
+            with self.assertRaises(PermissionError):
+                _open_upload_target(link, "payload.txt")
 
     def test_remote_input_limits_are_bounded(self):
         self.assertEqual(MAX_COMMAND_CHARS, 4000)
