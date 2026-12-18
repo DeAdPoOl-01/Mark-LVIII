@@ -10,8 +10,8 @@ import threading
 import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-f
- 
+from core import confirm
+
 def _project_file_path(project_dir: Path, raw_path: str) -> Path:
     """Resolve a model-proposed file path strictly inside its project folder."""
     raw = str(raw_path or "")
