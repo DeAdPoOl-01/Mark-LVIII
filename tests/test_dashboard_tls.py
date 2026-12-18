@@ -55,6 +55,67 @@ class DashboardTlsTests(unittest.TestCase):
             _COMPROMISED_TLS_CERT_FINGERPRINTS,
         )
 
+    def test_ensure_certs_rotates_a_matching_but_compromised_keypair(self):
+        from types import SimpleNamespace
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        compromised = bytes.fromhex(
+            "60cf6eb16c2f234041d03b85e8315d521486463facbbe824b7e0d985a3f1b654"
+        )
+        shared_numbers = object()
+
+        class PreviouslyPublishedCertificate:
+            def public_key(self):
+                return SimpleNamespace(public_numbers=lambda: shared_numbers)
+
+            def fingerprint(self, algorithm):
+                self.asserted_algorithm = algorithm
+                return compromised
+
+        class PreviouslyPublishedPrivateKey:
+            def public_key(self):
+                return SimpleNamespace(public_numbers=lambda: shared_numbers)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            certs = Path(tmp) / "config" / "certs"
+            certs.mkdir(parents=True)
+            key_path = certs / "jarvis.key"
+            cert_path = certs / "jarvis.crt"
+            key_path.write_text("previously published private key", encoding="utf-8")
+            cert_path.write_text("previously published certificate", encoding="utf-8")
+            replacement_key = rsa.generate_private_key(
+                public_exponent=65537, key_size=2048
+            )
+
+            with (
+                patch("dashboard.server.BASE_DIR", Path(tmp)),
+                patch("dashboard.server._local_ip", return_value="127.0.0.1"),
+                patch.object(
+                    x509, "load_pem_x509_certificate",
+                    return_value=PreviouslyPublishedCertificate(),
+                ),
+                patch.object(
+                    serialization, "load_pem_private_key",
+                    return_value=PreviouslyPublishedPrivateKey(),
+                ),
+                patch.object(rsa, "generate_private_key", return_value=replacement_key),
+            ):
+                self.assertTrue(__import__("dashboard.server", fromlist=["_ensure_certs"])._ensure_certs())
+
+            replacement_cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+            replacement_private = serialization.load_pem_private_key(
+                key_path.read_bytes(), password=None
+            )
+            self.assertNotEqual(
+                replacement_cert.fingerprint(hashes.SHA256()), compromised
+            )
+            self.assertEqual(
+                replacement_cert.public_key().public_numbers(),
+                replacement_private.public_key().public_numbers(),
+            )
+
     def test_websocket_bearer_token_is_read_from_subprotocol_not_url(self):
         self.assertEqual(
             _websocket_token_from_header("jarvis, abc_DEF-123"),
