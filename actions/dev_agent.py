@@ -20,7 +20,7 @@ def _project_file_path(project_dir: Path, raw_path: str) -> Path:
     windows = PureWindowsPath(raw)
     if (
         not normalized
-        or "\\x00" in normalized
+        or any(ord(ch) == 0 for ch in normalized)
         or any(ord(ch) < 32 for ch in normalized)
         or posix.is_absolute()
         or windows.is_absolute()
