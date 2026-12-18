@@ -55,6 +55,38 @@ class DevAgentSecurityTests(unittest.TestCase):
                 )
             get_model.assert_not_called()
 
+    def test_project_scan_does_not_read_files_through_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "project"
+            root.mkdir()
+            outside = base / "private.txt"
+            outside.write_text("DO NOT DISCLOSE", encoding="utf-8")
+            link = root / "README.txt"
+            try:
+                link.symlink_to(outside)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this runner")
+            tree, texts, _ = agent._scan(root)
+            self.assertNotIn("README.txt", texts)
+            self.assertTrue(any("SKIPPED: symbolic link" in item for item in tree))
+
+    def test_improve_plan_paths_reject_absolute_and_symlink_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "project"
+            root.mkdir()
+            outside = base / "outside"
+            outside.mkdir()
+            link = root / "linked"
+            try:
+                link.symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this runner")
+            self.assertIsNone(agent._safe_rel(root, "../outside.txt"))
+            self.assertIsNone(agent._safe_rel(root, "/tmp/outside.txt"))
+            self.assertIsNone(agent._safe_rel(root, "linked/escape.py"))
+
     def test_dependency_options_and_urls_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(agent.subprocess, "run") as run:
             result = agent._install_dependencies(["--index-url=https://evil.invalid"], Path(tmp))
