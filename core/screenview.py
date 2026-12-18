@@ -86,6 +86,7 @@ import io
 import json
 import os
 import platform
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -1052,6 +1053,27 @@ _UIA_TEXT_LIMIT = 400          # a document can be a novel; a postcondition is n
 # element for nothing.
 _TEXTUAL_ROLES = frozenset({ROLE_EDIT, ROLE_COMBOBOX, ROLE_TEXT, ROLE_SLIDER})
 
+_SENSITIVE_FIELD_HINTS = re.compile(
+    r"password|passcode|passphrase|secret|private.?key|api.?key|access.?token|auth.?token|client.?secret|credential|mnemonic|seed.?phrase|recovery.?phrase|wallet|"
+    r"one.?time|otp|2fa|verification.?code|security.?code|"
+    r"card.?number|credit.?card|debit.?card|cc.?number|cvv|cvc|"
+    r"routing.?number|bank.?account|account.?number|iban|swift.?code|"
+    r"social.?security|ssn|tax.?id|passport|pinfl|jshshir|"
+    r"парол|секрет|ключ|токен|фраз.?восстанов|сид.?фраз|код.?подтверж|одноразов|номер.?карт|кредитн.?карт|"
+    r"сч[её]т.?номер|банковск|паспорт|снилс|инн|"
+    r"parol|maxfiy|kalit|token|tiklash.?ibor|tasdiqlash.?kodi|bir.?martalik|karta.?raqami|"
+    r"bank.?hisobi|hisob.?raqami|pasport|jshshir|pinfl",
+    re.IGNORECASE,
+)
+
+
+def _is_sensitive_field_hint(*values: Any) -> bool:
+    combined = " ".join(str(value or "") for value in values)
+    return bool(_SENSITIVE_FIELD_HINTS.search(combined))
+
+
+
+
 
 def _uia_value(info: Any, role: str, name: str) -> str:
     """What a control currently CONTAINS, as opposed to what it is called.
@@ -1233,8 +1255,28 @@ def _element_from_uia(info: Any, eid: int, depth: int, scale: float) -> Optional
         protected = bool(getattr(raw, "CurrentIsPassword", False))
     except Exception:
         protected = False
+    if role in _TEXTUAL_ROLES:
+        try:
+            automation_id = getattr(info, "automation_id", "")
+        except Exception:
+            automation_id = ""
+        try:
+            help_text = getattr(info, "help_text", "")
+        except Exception:
+            help_text = ""
+        protected = protected or _is_sensitive_field_hint(name, automation_id, help_text)
 
     value = "" if protected else _uia_value(info, role, name)
+    try:
+        focused = bool(getattr(info, "has_keyboard_focus", False))
+    except Exception:
+        focused = False
+    if not focused:
+        try:
+            focused = bool(getattr(raw, "CurrentHasKeyboardFocus", False))
+        except Exception:
+            focused = False
+
 
     # An element with no name, no value and no role worth clicking is scaffolding.
     # Carrying it costs tokens and gives a matcher more chances to be wrong.
@@ -1251,7 +1293,7 @@ def _element_from_uia(info: Any, eid: int, depth: int, scale: float) -> Optional
         eid=eid, role=role, name=name, value=value,
         left=int(round(left * scale)), top=int(round(top * scale)),
         width=int(round(width * scale)), height=int(round(height * scale)),
-        enabled=enabled, focused=False,
+        enabled=enabled, focused=focused,
         scrollable=role in (ROLE_LIST, ROLE_TABLE, ROLE_TREE, ROLE_GROUP),
         depth=depth, protected=protected,
         checked=_uia_checked(info, ctrl.replace(" ", "").lower()),
@@ -1362,6 +1404,12 @@ def _element_from_ax(AS: Any, node: Any, eid: int, depth: int
     # password box on the platform.
     subrole = str(_ax_attr(AS, node, "AXSubrole") or "")
     protected = "secure" in subrole.lower()
+    if role in _TEXTUAL_ROLES:
+        protected = protected or _is_sensitive_field_hint(
+            name,
+            _ax_attr(AS, node, "AXHelp"),
+            _ax_attr(AS, node, "AXPlaceholderValue"),
+        )
 
     value_raw = _ax_attr(AS, node, "AXValue")
     value = str(value_raw) if isinstance(value_raw, (str, int, float)) else ""
@@ -1462,6 +1510,8 @@ def _element_from_atspi(pyatspi: Any, node: Any, eid: int, depth: int) -> Option
         description = ""
     if not name:
         name = description
+    if role in _TEXTUAL_ROLES:
+        protected = protected or _is_sensitive_field_hint(name, description)
 
     value = ""
     if not protected:

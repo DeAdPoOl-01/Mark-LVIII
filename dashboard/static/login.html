@@ -153,16 +153,14 @@
   </div>
 
   <script>
-    // Try auto-reconnect with stored device token (set on first QR login)
+    // The persistent pairing credential is an HttpOnly cookie. JavaScript
+    // cannot read it; the browser sends it only to this same-origin endpoint.
     (async function() {
-      const devTok = localStorage.getItem('jarvis_device_token');
-      if (!devTok) return;
       document.getElementById('reconnecting').style.display = 'block';
       try {
         const r = await fetch('/api/device-login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ device_token: devTok }),
+          credentials: 'same-origin',
         });
         const d = await r.json();
         if (d.ok && d.token) {
@@ -172,8 +170,6 @@
           return;
         }
       } catch (_) {}
-      // Device token rejected (server restarted) — clear it and show normal form
-      localStorage.removeItem('jarvis_device_token');
       document.getElementById('reconnecting').style.display = 'none';
     })();
 

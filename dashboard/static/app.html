@@ -166,6 +166,32 @@
       return fetch(url, opts);
     }
 
+    async function _downloadFile(name) {
+      const response = await _authFetch(`/uploads/${encodeURIComponent(name)}`);
+      if (!response.ok) throw new Error(`Download failed (${response.status})`);
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    }
+
+    function _downloadAnchor(name, label) {
+      const link = document.createElement('a');
+      link.className = 'fc-dl';
+      link.href = '#';
+      link.textContent = label;
+      link.addEventListener('click', async (event) => {
+        event.preventDefault();
+        try { await _downloadFile(name); }
+        catch (error) { toast(error.message || 'Download failed'); }
+      });
+      return link;
+    }
+
     // ── AES-256-GCM encryption (Web Crypto) ──────────────────────────────────
     //
     // WHAT CHANGED, AND WHY THE LIBRARY WENT WITH IT
@@ -244,8 +270,8 @@
     const wake  = document.getElementById('wake');
 
     const _wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const _wsUrl   = `${_wsProto}://${location.host}/ws?token=${encodeURIComponent(_authToken)}`;
-    const ws       = new WebSocket(_wsUrl);
+    const _wsUrl   = `${_wsProto}://${location.host}/ws`;
+    const ws       = new WebSocket(_wsUrl, ['jarvis', _authToken]);
 
     ws.onopen    = () => { sys('Remote session active.'); toast('Connected to JARVIS'); };
     ws.onclose   = () => sys('Connection lost — refresh to reconnect.');
@@ -354,12 +380,10 @@
         if (xhr.status === 200) {
           let savedName = file.name;
           try { savedName = JSON.parse(xhr.responseText).name || file.name; } catch {}
-          const dlUrl = `/uploads/${encodeURIComponent(savedName)}?token=${encodeURIComponent(_authToken)}`;
           if (bar)  { bar.style.width = '100%'; bar.style.background = 'var(--green)'; }
           if (st)   { st.textContent = '✓'; st.className = 'fc-status done'; }
           if (lbl)  lbl.textContent = 'Sent';
-          if (meta) meta.insertAdjacentHTML('beforeend',
-            `<a class="fc-dl" href="${dlUrl}" download="${esc(savedName)}">⬇ Download back</a>`);
+          if (meta) meta.appendChild(_downloadAnchor(savedName, '⬇ Download back'));
           toast('File sent!');
         } else {
           let errMsg = 'Upload failed';
@@ -384,7 +408,6 @@
 
     // File received by another WebSocket client (e.g., second open tab)
     function _onFileReceived(m) {
-      const dlUrl = `/uploads/${encodeURIComponent(m.name)}?token=${encodeURIComponent(_authToken)}`;
       const card  = document.createElement('div');
       card.className = 'msg-file';
       card.innerHTML = `
@@ -393,10 +416,11 @@
           <div class="fc-lbl">Received</div>
           <div class="fc-name">${esc(m.name)}</div>
           <div class="fc-size">${_fmtSize(m.size)}</div>
-          <a class="fc-dl" href="${dlUrl}" download="${esc(m.name)}">⬇ Download</a>
         </div>
         <div class="fc-status done">✓</div>
       `;
+      const meta = card.querySelector('.fc-meta');
+      if (meta) meta.appendChild(_downloadAnchor(m.name, '⬇ Download'));
       feed.appendChild(card);
       feed.scrollTop = feed.scrollHeight;
       toast('File received on computer!');
@@ -413,14 +437,21 @@
       const inp = document.getElementById('inp');
       const txt = inp.value.trim();
       if (!txt) return;
+      if (!_encReady) {
+        sys('Secure encryption is unavailable. The command was not sent.');
+        return;
+      }
+      const enc = await _encrypt(txt);
+      if (!enc) {
+        sys('Secure encryption failed. The command was not sent.');
+        return;
+      }
       inp.value = '';
       append('user', txt);
-      const enc  = await _encrypt(txt);
-      const body = enc ? { enc } : { text: txt };
       _authFetch('/api/command', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
+        body: JSON.stringify({ enc })
       });
     }
 
@@ -526,7 +557,8 @@
 
       const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = new WebSocket(
-        `${wsProto}://${location.host}/ws/phone-audio?token=${encodeURIComponent(_authToken)}`
+        `${wsProto}://${location.host}/ws/phone-audio`,
+        ['jarvis', _authToken]
       );
       ws.binaryType = 'arraybuffer';
 

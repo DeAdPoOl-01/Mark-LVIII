@@ -4,16 +4,21 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import importlib.util
+import ipaddress
 import os
 import platform
+import re
 import shutil
+import secrets
+import stat
 import subprocess
 import threading
 import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
+from urllib.parse import urlsplit
 
-from core import appidentity, outcome
+from core import appidentity, confirm, outcome
 
 # Importing playwright cost 198 ms at every launch, paid by action discovery
 # whether or not a browser was ever opened. It is the second-largest import in
@@ -83,28 +88,63 @@ def _load_playwright() -> None:
 
 _OS = platform.system()   # "Windows" | "Darwin" | "Linux"
 
-def _normalize_url(url: str) -> str:
-    """
-    Bare words like "instagram" → "https://instagram.com"
-    Domains like "instagram.com" → "https://instagram.com"
-    Full URLs pass through unchanged.
-    """
-    url = url.strip()
-    # Trailing sentence punctuation is never part of an address, and it arrives
-    # more often than anyone would guess: a name lifted out of a sentence brings
-    # the full stop with it, and youtube.com/@name./videos opens an error page
-    # that looks like a page. Stripping it costs nothing and is true of every
-    # site in every language.
-    url = url.rstrip(".,;:!?'\"")
-    if not url:
-        return "about:blank"
-    if "://" in url:
-        return url
-    # No dot at all → assume .com  (e.g. "instagram" → "instagram.com")
-    if "." not in url:
-        url = url + ".com"
-    return "https://" + url
+def _is_private_browser_url(url: str) -> bool:
+    """Identify loopback, private, link-local and local-name destinations."""
+    try:
+        host = (urlsplit(str(url or "")).hostname or "").rstrip(".").casefold()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if (host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
+            or host == "metadata.google.internal"):
+        return True
+    try:
+        address = ipaddress.ip_address(host.split("%", 1)[0])
+        return not address.is_global
+    except ValueError:
+        return False
 
+
+def _normalize_url(url: str) -> str:
+    """Normalize a web address and reject non-web URL schemes.
+
+    Browser automation runs with the user's real profile in some workflows;
+    allowing file:, javascript:, data: or browser-internal schemes would cross
+    the intended web-navigation boundary.
+    """
+    url = str(url or "").strip()
+    url = url.rstrip(".,;:!?'" + chr(34))
+    if not url or url.casefold() == "about:blank":
+        return "about:blank"
+
+    if "://" not in url:
+        try:
+            host = (urlsplit("//" + url).hostname or "").casefold()
+        except ValueError:
+            host = ""
+        if not host:
+            raise ValueError("The web address must include a valid host.")
+        if "." not in host and host != "localhost" and ":" not in host:
+            url = url + ".com"
+        url = "https://" + url
+
+    try:
+        parsed = urlsplit(url)
+        # Accessing .port also validates malformed and out-of-range ports.
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid web address.") from exc
+
+    if parsed.scheme.casefold() not in ("http", "https"):
+        raise ValueError("Only http:// and https:// web addresses are allowed.")
+    if not parsed.hostname or not parsed.netloc:
+        raise ValueError("The web address must include a valid host.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Web addresses containing embedded credentials are not allowed.")
+    if any(ord(ch) < 32 or ch.isspace() for ch in url):
+        raise ValueError("Web addresses cannot contain whitespace or control characters.")
+    return url
 
 def _user_agent() -> str:
     if _OS == "Windows":
@@ -595,6 +635,65 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
             "no browser on this system could be opened", url=url)
 
 
+def _is_filesystem_reparse_point(path: Path) -> bool:
+    """Detect POSIX symlinks and Windows reparse points (including junctions)."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise PermissionError("browser screenshot path metadata could not be inspected") from exc
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    windows_reparse = bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    return stat.S_ISLNK(metadata.st_mode) or windows_reparse
+
+
+def _safe_browser_screenshot_path(path: str | None = None) -> Path:
+    """Confine browser screenshots to the user profile and reject symlinks."""
+    home = Path.home().resolve()
+    if path:
+        candidate = Path(path).expanduser()
+        if not candidate.is_absolute():
+            candidate = Path.home() / "Desktop" / candidate
+    else:
+        candidate = Path.home() / "Desktop" / f"jarvis_screenshot_{secrets.token_hex(8)}.png"
+    candidate = candidate.absolute()
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(home):
+        raise PermissionError("browser screenshots must be saved inside the user profile")
+
+    cursor = candidate
+    while True:
+        if _is_filesystem_reparse_point(cursor):
+            raise PermissionError("browser screenshot paths cannot traverse symbolic links")
+        try:
+            if cursor.resolve() == home:
+                break
+        except OSError as exc:
+            raise PermissionError("browser screenshot path could not be resolved safely") from exc
+        parent = cursor.parent
+        if parent == cursor:
+            break
+        cursor = parent
+    return resolved
+
+
+def _needs_browser_key_confirmation(key: str) -> bool:
+    raw = str(key or "").strip().casefold().replace("control", "ctrl")
+    parts = {part for part in re.split(r"[+\s]+", raw) if part}
+    risky = (
+        {"ctrl", "w"}, {"ctrl", "q"}, {"alt", "f4"},
+        {"ctrl", "shift", "w"}, {"ctrl", "shift", "delete"},
+        {"shift", "delete"}, {"ctrl", "enter"}, {"ctrl", "shift", "enter"},
+        {"ctrl", "s"}, {"ctrl", "shift", "s"}, {"ctrl", "v"},
+        {"ctrl", "r"}, {"alt", "left"}, {"alt", "right"}, {"f5"},
+    )
+    return (
+        bool(parts & {"enter", "return", "delete"})
+        or any(parts == combo for combo in risky)
+    )
+
+
 class _BrowserSession:
     """
     A full session for one browser instance.
@@ -1018,11 +1117,15 @@ class _BrowserSession:
             return "Tab closed."
         return "No active tab to close."
 
-    async def screenshot(self, path: str = None) -> str:
+    async def screenshot(self, path: str = None, overwrite: bool = False) -> str:
         page = await self._get_page()
         try:
-            save_path = path or str(Path.home() / "Desktop" / "jarvis_screenshot.png")
-            await page.screenshot(path=save_path, full_page=False)
+            save_path = _safe_browser_screenshot_path(path)
+            if save_path.exists() and not overwrite:
+                raise FileExistsError(
+                    "Screenshot destination already exists; explicit overwrite approval is required."
+                )
+            await page.screenshot(path=str(save_path), full_page=False)
             return f"Screenshot saved: {save_path}"
         except Exception as e:
             return f"Screenshot error: {e}"
@@ -1175,6 +1278,44 @@ def _unknown_action(action: str) -> str:
         valid_actions=", ".join(_ACTIONS))
 
 
+_RISKY_BROWSER_INTENT = re.compile(
+    r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|ok|okay|yes|agree|accept|continue|proceed|allow|authorize|"
+    r"transfer|checkout|order|subscribe|cancel subscription|approve|save|overwrite|replace|install|uninstall|format|erase|wipe|revoke|grant|restart|reboot|shutdown|upload|share|sync|export|import|connect|pair)\b|"
+    r"\bда\b|\bha\b|войти|авториз|установ|сохран|перезапуст|выключ|формат|разреш|отозва|поделиться|загруз|синхрониз|подключ|экспорт|импорт|ulash|yuklash|sinxron|bog'lash|kirish|o['’]rnat|saqla|qayta.?ishga.?tushir|ruxsat|отправ|послать|удал|стереть|купить|покуп|оплат|плат[её]ж|заказ|"
+    r"оформ|подпис|публиков|опубликов|подтверд|перевод|отмен|"
+    r"yubor|jo['’]nat|o['’]chir|sotib|to['’]lov|buyurtma|tasdiq|obuna|bekor",
+    re.IGNORECASE,
+)
+
+
+_SENSITIVE_BROWSER_TARGET = re.compile(
+    r"password|passcode|one.?time|otp|2fa|verification|security.?code|"
+    r"card.?number|cvv|cvc|pin|bank|credential|login|"
+    r"парол|код.?подтверж|одноразов|кар[тт]|пин|банк|"
+    r"parol|tasdiqlash.?kodi|bir.?martalik|karta|hisob|maxfiy",
+    re.IGNORECASE,
+)
+
+
+def _is_sensitive_browser_target(description: str) -> bool:
+    return bool(_SENSITIVE_BROWSER_TARGET.search(str(description or "")))
+
+
+def _needs_browser_confirmation(description: str) -> bool:
+    raw = str(description or "").strip().casefold()
+    if _RISKY_BROWSER_INTENT.search(raw):
+        return True
+    words = re.findall(r"[^\W_]+", raw, flags=re.UNICODE)
+    generic = {
+        "button", "link", "control", "element", "item", "click", "press",
+        "кнопка", "кнопку", "ссылка", "ссылку", "элемент", "нажать",
+        "tugma", "havola", "element", "bosish",
+    }
+    # An absent or generic target is not enough context to classify a click
+    # as harmless. Ask the human rather than guessing which control was meant.
+    return not words or all(word in generic or word.isdigit() for word in words)
+
+
 def browser_control(
     parameters:    dict = None,
     response=None,
@@ -1231,6 +1372,43 @@ def browser_control(
     # opens here. The only exception: if an automation flow is already running,
     # navigation continues in that window (so multi-step tasks aren't split).
     if action in ("go_to", "search", "new_tab"):
+        if action in ("go_to", "new_tab") and str(params.get("url") or "").strip():
+            try:
+                params = dict(params)
+                params["url"] = _normalize_url(params["url"])
+            except ValueError as exc:
+                result = outcome.failed("browser_control", str(exc))
+                _log(player, result)
+                return result
+
+        nav_url = str(params.get("url") or "").strip() if action in ("go_to", "new_tab") else ""
+        if nav_url and _is_private_browser_url(nav_url):
+            def _open_private_destination():
+                if _registry.has(browser):
+                    session = _registry.get(browser)
+                    operation = (
+                        session.new_tab(nav_url) if action == "new_tab"
+                        else session.go_to(nav_url)
+                    )
+                    return session.run(operation)
+                opened = _open_native(nav_url, browser)
+                if not opened.startswith(f"status={outcome.FAILED} "):
+                    _registry.note_native_url(_normalize_url(nav_url))
+                return opened
+
+            result = confirm.request(
+                key=f"browser:private-destination:{urlsplit(nav_url).hostname}",
+                title="Open a local or private-network address",
+                detail=(
+                    f"Address: {nav_url}\n\n"
+                    "This destination may be a local device, router, development server, "
+                    "or private network service. Confirm before opening it in your browser."
+                ),
+                run=_open_private_destination,
+            )
+            _log(player, result)
+            return result
+
         if _registry.has(browser):
             sess = _registry.get(browser)
             try:
@@ -1285,34 +1463,150 @@ def browser_control(
                 print(f"[Browser] Could not resume last page ({last}): {e}")
 
         if action == "click":
-            result = sess.run(sess.click(params.get("selector"), params.get("text")))
+            selector, text = params.get("selector"), params.get("text")
+            target = f"{selector or ''} {text or ''}"
+            if _needs_browser_confirmation(target) or not str(text or "").strip():
+                result = confirm.request(
+                    key=f"browser:click:{target[:80]}",
+                    title="Click a potentially sensitive web control",
+                    detail=f"Target: {target}\n\nThis may submit, send, publish, purchase, or delete something on the website.",
+                    run=lambda s=selector, t=text: sess.run(sess.click(s, t)),
+                )
+            else:
+                result = sess.run(sess.click(selector, text))
         elif action == "type":
-            result = sess.run(sess.type_text(
-                params.get("selector"), params.get("text", ""), params.get("clear_first", True)))
+            selector = str(params.get("selector") or "").strip()
+            typed_text = str(params.get("text") or "")
+            sensitive = _is_sensitive_browser_target(selector)
+            if sensitive or not selector:
+                shown = "[redacted]" if sensitive else typed_text[:300]
+                result = confirm.request(
+                    key=f"browser:type-sensitive:{selector[:80] or 'focused'}",
+                    title="Type into a sensitive or unspecified web field",
+                    detail=(
+                        f"Target: {selector or 'currently focused field'}\n"
+                        f"Text: {shown}\n\n"
+                        "The website may process input automatically; review the target before continuing."
+                    ),
+                    run=lambda s=selector, t=typed_text, clear=params.get("clear_first", True):
+                        sess.run(sess.type_text(s or None, t, clear)),
+                )
+            else:
+                result = sess.run(sess.type_text(
+                    selector, typed_text, params.get("clear_first", True)))
         elif action == "scroll":
             result = sess.run(sess.scroll(params.get("direction", "down"), int(params.get("amount", 500))))
         elif action == "fill_form":
-            result = sess.run(sess.fill_form(params.get("fields", {})))
+            fields = params.get("fields", {})
+            if not isinstance(fields, dict) or not fields:
+                result = outcome.failed("browser_control", "fill_form needs a non-empty fields object")
+            else:
+                preview = []
+                for field, value in list(fields.items())[:20]:
+                    label = str(field)[:100]
+                    shown = "[redacted]" if _is_sensitive_browser_target(label) else str(value)[:200]
+                    preview.append(f"{label}: {shown}")
+                if len(fields) > 20:
+                    preview.append(f"… and {len(fields) - 20} more field(s)")
+                result = confirm.request(
+                    key=f"browser:fill-form:{str(list(fields.keys()))[:100]}",
+                    title="Fill website form fields",
+                    detail=(
+                        "Fields to fill:\n" + "\n".join(preview) +
+                        "\n\nA website may react automatically to field changes. Review before continuing."
+                    ),
+                    run=lambda f=dict(fields): sess.run(sess.fill_form(f)),
+                )
         elif action == "smart_click":
-            result = sess.run(sess.smart_click(params.get("description", "")))
+            description = params.get("description", "")
+            if _needs_browser_confirmation(description):
+                result = confirm.request(
+                    key=f"browser:smart-click:{str(description)[:80]}",
+                    title=f"Click '{str(description)[:60]}'",
+                    detail=f"Target: {description}\n\nThis may submit, send, publish, purchase, or delete something on the website.",
+                    run=lambda d=description: sess.run(sess.smart_click(d)),
+                )
+            else:
+                result = sess.run(sess.smart_click(description))
         elif action == "smart_type":
-            result = sess.run(sess.smart_type(params.get("description", ""), params.get("text", "")))
+            description = str(params.get("description") or "").strip()
+            typed_text = str(params.get("text") or "")
+            if _is_sensitive_browser_target(description) or not description:
+                sensitive = _is_sensitive_browser_target(description)
+                shown = "[redacted]" if sensitive else typed_text[:300]
+                result = confirm.request(
+                    key=f"browser:smart-type:{description[:80] or 'unspecified'}",
+                    title="Type into a sensitive or unspecified web field",
+                    detail=(
+                        f"Target: {description or 'unspecified field'}\n"
+                        f"Text: {shown}\n\n"
+                        "The website may process input automatically; review the target before continuing."
+                    ),
+                    run=lambda d=description, t=typed_text: sess.run(sess.smart_type(d, t)),
+                )
+            else:
+                result = sess.run(sess.smart_type(description, typed_text))
         elif action == "get_text":
             result = sess.run(sess.get_text())
         elif action == "get_url":
             result = sess.run(sess.get_url())
         elif action == "press":
-            result = sess.run(sess.press(params.get("key", "Enter")))
+            key = str(params.get("key", "Enter"))
+            if _needs_browser_key_confirmation(key):
+                result = confirm.request(
+                    key=f"browser:press:{key.casefold()[:80]}",
+                    title=f"Press potentially destructive browser shortcut: {key}",
+                    detail=(
+                        f"Key or shortcut: {key}\n"
+                        "This may submit a page, paste clipboard content, delete data, save a file, "
+                        "or close a browser tab."
+                    ),
+                    run=lambda k=key: sess.run(sess.press(k)),
+                )
+            else:
+                result = sess.run(sess.press(key))
         elif action == "close_tab":
-            result = sess.run(sess.close_tab())
+            result = confirm.request(
+                key="browser:close-tab",
+                title="Close the current browser tab",
+                detail="The tab will close. Any unsaved form data or work on this page may be lost.",
+                run=lambda: sess.run(sess.close_tab()),
+            )
         elif action == "screenshot":
-            result = sess.run(sess.screenshot(params.get("path")))
+            try:
+                save_path = _safe_browser_screenshot_path(params.get("path"))
+                if save_path.exists():
+                    result = confirm.request(
+                        key=f"browser:screenshot-overwrite:{save_path}",
+                        title="Overwrite an existing browser screenshot",
+                        detail=f"Destination: {save_path}\nThe existing file will be replaced by a new screenshot.",
+                        run=lambda p=str(save_path): sess.run(sess.screenshot(p, overwrite=True)),
+                    )
+                else:
+                    result = sess.run(sess.screenshot(str(save_path), overwrite=False))
+            except (OSError, ValueError) as exc:
+                result = outcome.failed("browser_control", f"Screenshot path refused: {exc}")
         elif action == "back":
-            result = sess.run(sess.back())
+            result = confirm.request(
+                key="browser:navigate-back",
+                title="Navigate back in the browser",
+                detail="Leaving this page may discard unsaved form data or work.",
+                run=lambda: sess.run(sess.back()),
+            )
         elif action == "forward":
-            result = sess.run(sess.forward())
+            result = confirm.request(
+                key="browser:navigate-forward",
+                title="Navigate forward in the browser",
+                detail="Changing pages may discard unsaved form data or work.",
+                run=lambda: sess.run(sess.forward()),
+            )
         elif action == "reload":
-            result = sess.run(sess.reload())
+            result = confirm.request(
+                key="browser:reload",
+                title="Reload the current browser page",
+                detail="Reloading may discard unsaved form data or work on this page.",
+                run=lambda: sess.run(sess.reload()),
+            )
         else:
             result = _unknown_action(action)
 
@@ -1321,7 +1615,15 @@ def browser_control(
     except Exception as e:
         result = f"Browser error ({action}): {e}"
 
-    _log(player, result)
+    if action in ("get_text", "get_url"):
+        _log(player, f"{action} completed; response content withheld from terminal logs")
+        if result:
+            result = outcome.untrusted(
+                "browser-page" if action == "get_text" else "browser-url",
+                result,
+            )
+    else:
+        _log(player, result)
     return result
 
 

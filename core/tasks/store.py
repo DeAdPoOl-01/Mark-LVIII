@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tempfile
 import secrets
 import shutil
 import threading
@@ -29,23 +31,40 @@ def new_id() -> str:
 
 
 def write_json(path: Path, data) -> None:
+    """Atomically replace JSON with a unique, exclusively created temp file."""
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    # A virus scanner or an indexer can hold the target for a moment on Windows;
-    # one of those should cost a retry, not a lost checkpoint.
-    for attempt in range(5):
+    payload = json.dumps(data, ensure_ascii=False, indent=1)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    tmp = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Antivirus/indexers can briefly hold the destination on Windows.
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
         try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.05 * (attempt + 1))
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def read_json(path: Path, default):
     try:
+        path = Path(path)
+        if path.is_symlink():
+            return default
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return default
@@ -53,28 +72,56 @@ def read_json(path: Path, default):
 
 class TaskStore:
     def __init__(self, root: Path):
-        self.root = Path(root)
+        requested_root = Path(root).expanduser().absolute()
+        if requested_root.is_symlink() or requested_root.parent.is_symlink():
+            raise ValueError("task store root cannot be a symbolic link")
+        self.root = requested_root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._tasks: dict[str, dict] = {}
         for path in self.root.glob("*.json"):
-            if path.name.endswith(".turns.json"):
+            if path.name.endswith(".turns.json") or path.is_symlink():
+                continue
+            try:
+                if not path.resolve().is_relative_to(self.root):
+                    continue
+            except OSError:
                 continue
             data = read_json(path, None)
             if isinstance(data, dict) and data.get("id"):
-                self._tasks[data["id"]] = data
+                tid = str(data["id"])
+                if self._valid_component(tid) and path.name == f"{tid}.json":
+                    self._tasks[tid] = data
 
     # ── tasks ────────────────────────────────────────────────────────────────
+    @staticmethod
+    def _valid_component(value: str) -> bool:
+        return bool(re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(value or "")))
+
     def _path(self, tid: str) -> Path:
+        tid = str(tid or "")
+        if not self._valid_component(tid):
+            raise ValueError("invalid task ID")
         return self.root / f"{tid}.json"
 
     def workdir(self, tid: str) -> Path:
-        return self.root / tid
+        tid = str(tid or "")
+        if not self._valid_component(tid):
+            raise ValueError("invalid task ID")
+        path = self.root / tid
+        if path.is_symlink():
+            raise ValueError("task work directory cannot be a symbolic link")
+        resolved = path.resolve()
+        if not resolved.is_relative_to(self.root):
+            raise ValueError("task work directory escapes the task store")
+        return resolved
 
     def create(self, task: dict) -> dict:
         with self._lock:
-            self._tasks[task["id"]] = task
-            write_json(self._path(task["id"]), task)
+            tid = str(task.get("id") or "")
+            self._path(tid)  # validate before mutating in-memory state
+            self._tasks[tid] = task
+            write_json(self._path(tid), task)
             self._prune()
             return json.loads(json.dumps(task))
 
@@ -105,6 +152,9 @@ class TaskStore:
 
     # ── checkpoints ──────────────────────────────────────────────────────────
     def _turns_path(self, tid: str, key: str = "") -> Path:
+        tid, key = str(tid or ""), str(key or "")
+        if not self._valid_component(tid) or (key and not self._valid_component(key)):
+            raise ValueError("invalid task ID or turns key")
         return self.root / (f"{tid}.{key}.turns.json" if key else f"{tid}.turns.json")
 
     def load_turns(self, tid: str, key: str = "") -> list:
@@ -128,4 +178,7 @@ class TaskStore:
                     p.unlink()
                 except OSError:
                     pass
-            shutil.rmtree(self.workdir(tid), ignore_errors=True)
+            try:
+                shutil.rmtree(self.workdir(tid), ignore_errors=True)
+            except ValueError:
+                pass

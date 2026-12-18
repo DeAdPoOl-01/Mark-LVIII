@@ -23,6 +23,7 @@ THE RULES
 from __future__ import annotations
 
 import time
+import stat
 from pathlib import Path
 
 from core import outcome
@@ -84,11 +85,40 @@ _DECLS = {
 }
 
 
+def _is_reparse_point(path: Path) -> bool:
+    """Detect symlinks and Windows junctions/other filesystem reparse points."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise PermissionError("task path metadata could not be inspected safely") from exc
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return stat.S_ISLNK(metadata.st_mode) or bool(attributes & reparse_flag)
+
+
 def _inside(root: Path, rel: str) -> Path:
-    root = root.resolve()
-    given = Path(str(rel or ""))
-    target = (given if given.is_absolute() else root / given).resolve()
-    if target != root and root not in target.parents:
+    """Resolve a task path without traversing symlinks or Windows reparse points."""
+    root_path = Path(root).expanduser().absolute()
+    if _is_reparse_point(root_path):
+        raise PermissionError("the task workspace cannot be a symbolic link or junction")
+    given = Path(str(rel or "")).expanduser()
+    candidate = (given if given.is_absolute() else root_path / given).absolute()
+    try:
+        relative = candidate.relative_to(root_path)
+    except ValueError as exc:
+        raise PermissionError("that path is outside this task's folder") from exc
+
+    cursor = root_path
+    for part in relative.parts:
+        cursor = cursor / part
+        if _is_reparse_point(cursor):
+            raise PermissionError("symbolic links and junctions are not allowed in task file paths")
+
+    resolved_root = root_path.resolve()
+    target = cursor.resolve()
+    if target != resolved_root and resolved_root not in target.parents:
         raise PermissionError("that path is outside this task's folder")
     return target
 
@@ -151,23 +181,31 @@ class TaskTools:
             return outcome.failed(name, "this tool is not available to this agent")
         try:
             if name == "fetch_page":
-                return self._fetch(args)
+                return outcome.untrusted("web-page", self._fetch(args))
             if name == "search_web":
-                return self._search(args)
+                return outcome.untrusted("web-search", self._search(args))
             if name == "notes":
-                return self._notes(args)
+                return outcome.untrusted("task-notes", self._notes(args))
             if name == "write_file":
                 return self._write(args)
             if name == "recall_memory":
                 from memory.memory_manager import search_memory
-                return search_memory(str(args.get("query") or ""), limit=8)
+                return outcome.untrusted(
+                    "private-memory",
+                    search_memory(str(args.get("query") or ""), limit=8),
+                )
             from core.action_loader import _call_handler
             if name == "file_processor":
-                if str(args.get("action") or "").lower() in ("run", "test"):
+                action = str(args.get("action") or "").lower().strip()
+                if action in ("run", "test"):
                     return outcome.failed(name, "running code is not available to background tasks")
                 if not args.get("file_path"):
                     return outcome.failed(name, "file_path is required")
                 args["file_path"] = str(_inside(self.workdir, args["file_path"]))
+                if action == "extract":
+                    source = Path(args["file_path"])
+                    destination = args.get("destination") or str(source.parent / source.stem)
+                    args["destination"] = str(_inside(self.workdir, str(destination)))
             result = str(_call_handler(self._action(name)["handler"], args, {}) or "Done.")
             if "<<<UNTRUSTED" not in result and name in ("file_processor", "web_search"):
                 result = outcome.untrusted("file" if name == "file_processor" else "web", result)
@@ -212,7 +250,7 @@ class TaskTools:
         return outcome.untrusted("web", "\n".join(lines))
 
     def _notes(self, args: dict) -> str:
-        path = self.workdir / "notes.md"
+        path = _inside(self.workdir, "notes.md")
         if str(args.get("action") or "read").lower() == "add":
             text = " ".join(str(args.get("text") or "").split())
             if not text:

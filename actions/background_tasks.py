@@ -9,6 +9,8 @@ say in the user's language.
 from __future__ import annotations
 
 import time
+
+from core import confirm
 from datetime import datetime, timedelta
 
 
@@ -108,9 +110,17 @@ def background_tasks(parameters: dict, player=None) -> str:
                                 note="stopping and writing up what was found")
                 if ok else outcome.failed("background_tasks", "that task is not running"))
     if action == "cancel":
-        ok = eng.cancel(task["id"])
-        return (outcome.done("background_tasks", task_id=task["id"], cancelled=True)
-                if ok else outcome.failed("background_tasks", "that task is not running"))
+        task_id = task["id"]
+        return confirm.request(
+            key=f"background-task:cancel:{task_id}",
+            title="Cancel background task without a report",
+            detail=f"Task: {task['title']}\n\nThis stops the agent and discards its unfinished result. Use finish instead to stop and write up its progress.",
+            run=lambda tid=task_id: (
+                outcome.done("background_tasks", task_id=tid, cancelled=True)
+                if eng.cancel(tid)
+                else outcome.failed("background_tasks", "that task is not running")
+            ),
+        )
     if action == "steer":
         ok = eng.steer(task["id"], a.get("note") or "")
         return (outcome.done("background_tasks", task_id=task["id"], note_added=True)

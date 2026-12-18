@@ -675,11 +675,12 @@ class ConfirmBanner(_HudOverlay):
     talking, so this costs no latency — unlike the old gate, which spent two
     tool round trips on every power command."""
 
-    answered = pyqtSignal(bool)
+    answered = pyqtSignal(bool, str)
     _OW = 430
 
-    def __init__(self, title: str, detail: str, parent=None):
+    def __init__(self, title: str, detail: str, request_id: str, parent=None):
         super().__init__(parent)
+        self._request_id = str(request_id)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
             ConfirmBanner {{
@@ -723,7 +724,7 @@ class ConfirmBanner(_HudOverlay):
                 border: 1px solid {C.ACC}; border-radius: 3px; }}
             QPushButton:hover {{ background: rgba(255,107,0,40); }}
         """)
-        yes.clicked.connect(lambda: self.answered.emit(True))
+        yes.clicked.connect(lambda: self.answered.emit(True, self._request_id))
         row.addWidget(yes)
 
         no = QPushButton("CANCEL")
@@ -735,7 +736,7 @@ class ConfirmBanner(_HudOverlay):
                 border: 1px solid {C.BORDER}; border-radius: 3px; }}
             QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
         """)
-        no.clicked.connect(lambda: self.answered.emit(False))
+        no.clicked.connect(lambda: self.answered.emit(False, self._request_id))
         row.addWidget(no)
         lay.addLayout(row)
 
@@ -1677,11 +1678,11 @@ class RemoteKeyOverlay(QWidget):
 
     closed = pyqtSignal()
 
-    _OW, _OH = 400, 465
+    _OW, _OH = 400, 520
 
     def __init__(self, url: str, key: str, auto_login_url: str = "",
                  manual_url: str = "", expiry_secs: int = 600, parent=None,
-                 bind_error: str = ""):
+                 bind_error: str = "", tls_fingerprint: str = ""):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
@@ -1695,6 +1696,7 @@ class RemoteKeyOverlay(QWidget):
         self._on_new_key      = None
         self._auto_login_url  = auto_login_url
         self._manual_url      = manual_url or url
+        self._tls_fingerprint  = tls_fingerprint or ""
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 16, 24, 16)
@@ -1781,6 +1783,16 @@ class RemoteKeyOverlay(QWidget):
             Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self._url_lbl)
 
+        self._tls_lbl = QLabel()
+        self._tls_lbl.setFont(hud_font(6))
+        self._tls_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        self._tls_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._tls_lbl.setWordWrap(True)
+        self._tls_lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._set_tls_fingerprint(self._tls_fingerprint)
+        lay.addWidget(self._tls_lbl)
+
         self._key_lbl = QLabel(key)
         self._key_lbl.setFont(hud_font(28, QFont.Weight.Bold))
         self._key_lbl.setStyleSheet(f"""
@@ -1837,6 +1849,19 @@ class RemoteKeyOverlay(QWidget):
 
     def set_new_key_callback(self, fn) -> None:
         self._on_new_key = fn
+
+    def _set_tls_fingerprint(self, fingerprint: str) -> None:
+        self._tls_fingerprint = fingerprint or ""
+        if self._tls_fingerprint:
+            self._tls_lbl.setText(
+                "TLS SHA-256 fingerprint (compare with phone certificate details):\n"
+                + self._tls_fingerprint
+                + "\nDo not bypass an unverified certificate warning."
+            )
+        else:
+            self._tls_lbl.setText(
+                "TLS fingerprint unavailable — do not trust an unverified certificate warning."
+            )
 
     def _update_qr(self, url: str) -> None:
         if not url:
@@ -1909,8 +1934,10 @@ class RemoteKeyOverlay(QWidget):
                 key    = result[1]
                 auto   = result[2] if len(result) >= 3 else ""
                 manual = result[3] if len(result) >= 4 else url
+                fingerprint = result[5] if len(result) >= 6 else self._tls_fingerprint
                 self._manual_url     = manual or url
                 self._url_lbl.setText(self._manual_url)
+                self._set_tls_fingerprint(fingerprint)
                 self._key_lbl.setText(key)
                 self._auto_login_url = auto
                 self._update_qr(auto or url)

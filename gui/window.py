@@ -115,7 +115,7 @@ class MainWindow(QMainWindow):
     _video_seek_sig  = pyqtSignal(float, bool)          # seconds, relative
     _video_pause_sig = pyqtSignal(bool)
     _clipboard_sig  = pyqtSignal(str)        # clipboard text changed (thread-safe)
-    _confirm_sig    = pyqtSignal(str, str)   # (title, detail) — irreversible-action gate
+    _confirm_sig    = pyqtSignal(str, str, str)  # (title, detail, request_id)
     _confirm_hide_sig = pyqtSignal()
     _wake_dl_sig    = pyqtSignal(bool, str)  # wake-word install finished (ok, message)
     _quiz_sig       = pyqtSignal(str, object, object)  # (topic, questions, grader)
@@ -1232,6 +1232,19 @@ class MainWindow(QMainWindow):
             self._row_uptime.set_value("--:--", "GREEN")
 
         try:
+            battery = psutil.sensors_battery()
+            if battery is None:
+                self._row_battery.set_value("N/A")
+            else:
+                level = float(battery.percent)
+                plugged = bool(battery.power_plugged)
+                state = "GREEN" if plugged or level > 30 else "AMB" if level > 15 else "RED"
+                label = f"{level:.0f}%" + (" · AC" if plugged else "")
+                self._row_battery.set_value(label, state)
+        except Exception:
+            self._row_battery.set_value("N/A")
+
+        try:
             self._row_proc.set_value(str(len(psutil.pids())))
         except Exception:
             self._row_proc.set_value("--")
@@ -1388,12 +1401,13 @@ class MainWindow(QMainWindow):
         os_name = {"Windows": "WINDOWS", "Darwin": "MACOS", "Linux": "LINUX"}.get(_OS, _OS.upper())
         self._row_uptime = DataRow("UPTIME", "--:--", "GREEN")
         self._row_temp = DataRow("CPU TEMP", "--")
+        self._row_battery = DataRow("BATTERY", "N/A")
         self._row_proc = DataRow("PROCESSES", "--")
         self._row_net = DataRow("NETWORK", "--")
         self._row_os = DataRow("PLATFORM", os_name)
         self._row_engine = DataRow("ENGINE", "--", "PRI")
         self._row_voice = DataRow("VOICE", "--")
-        for row in (self._row_uptime, self._row_temp, self._row_proc, self._row_net, self._row_os,
+        for row in (self._row_uptime, self._row_temp, self._row_battery, self._row_proc, self._row_net, self._row_os,
                     self._row_engine, self._row_voice):
             stp.body.addWidget(row)
         lay.addWidget(stp)
@@ -2550,6 +2564,7 @@ class MainWindow(QMainWindow):
         auto   = result[2] if len(result) >= 3 else ""
         manual = result[3] if len(result) >= 4 else url
         berr   = result[4] if len(result) >= 5 else ""
+        fingerprint = result[5] if len(result) >= 6 else ""
         if self._remote_overlay:
             try:
                 self._remote_overlay._do_close()
@@ -2559,7 +2574,7 @@ class MainWindow(QMainWindow):
         ow, oh = RemoteKeyOverlay._OW, RemoteKeyOverlay._OH
         ov  = RemoteKeyOverlay(url, key, auto_login_url=auto, manual_url=manual,
                                expiry_secs=600, parent=cw,
-                               bind_error=berr)
+                               bind_error=berr, tls_fingerprint=fingerprint)
         ov.set_new_key_callback(self.on_remote_clicked)
         ov.closed.connect(lambda: setattr(self, '_remote_overlay', None))
         self._show_popup(ov, ow, oh)
@@ -3090,9 +3105,9 @@ class MainWindow(QMainWindow):
 
     # ── Irreversible-action confirmation ─────────────────────────────────────
 
-    def _show_confirm_banner(self, title: str, detail: str):
+    def _show_confirm_banner(self, title: str, detail: str, request_id: str):
         self._hide_confirm_banner()
-        ov = ConfirmBanner(title, detail, parent=self.centralWidget())
+        ov = ConfirmBanner(title, detail, request_id, parent=self.centralWidget())
         ov.answered.connect(self._on_confirm_answered)
         self._centre_overlay(ov)
         self._confirm_overlay = ov
@@ -3104,14 +3119,13 @@ class MainWindow(QMainWindow):
             ov.deleteLater()
             self._confirm_overlay = None
 
-    def _on_confirm_answered(self, accepted: bool):
-        # Tear the banner down first: core.confirm.resolve() may be about to
-        # shut the machine down, and a live widget mid-callback is not where you
-        # want to be when that happens.
-        self._hide_confirm_banner()
+    def _on_confirm_answered(self, accepted: bool, request_id: str):
+        # resolve() validates the request ID and hides the matching banner
+        # before it schedules the action. Do not hide first: a delayed event
+        # from an old banner must not dismiss a newer pending confirmation.
         try:
             from core.confirm import resolve
-            resolve(bool(accepted))
+            resolve(bool(accepted), str(request_id))
         except Exception as e:
             self._log.append_log(f"ERR: Confirmation failed — {e}")
 

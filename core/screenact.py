@@ -295,8 +295,39 @@ def _resolve(target: Target, action: str, *, for_typing: bool = False
     screenshot or a round trip.
     """
     if isinstance(target, Point):
-        # A bare point has already skipped every check an element allows, which
-        # is precisely why its origin is recorded and surfaced.
+        # Coordinate typing must still respect the accessibility layer's
+        # protected-field signal. If the tree is degraded, we cannot prove the
+        # target is not a password/payment/identity field, so fail closed.
+        if for_typing:
+            try:
+                from core import screenview
+                view = screenview.look()
+                if view.degraded:
+                    return None, _fail(
+                        action,
+                        "the accessibility view is degraded, so this coordinate cannot be verified as a non-secret field",
+                        origin=target.origin, point=(target.x, target.y),
+                    )
+                for element in view.elements:
+                    if (
+                        element.protected
+                        and element.left <= target.x <= element.left + element.width
+                        and element.top <= target.y <= element.top + element.height
+                    ):
+                        return None, _fail(
+                            action,
+                            "that is a password or other secret field; the user has to type in it themselves",
+                            target=element.label, origin=target.origin,
+                            point=(target.x, target.y),
+                        )
+            except Exception:
+                return None, _fail(
+                    action,
+                    "the focused field could not be checked for protected input",
+                    origin=target.origin, point=(target.x, target.y),
+                )
+        # A bare point has already skipped every other check an element allows,
+        # which is precisely why its origin is recorded and surfaced.
         if not _on_screen(target.x, target.y):
             return None, _fail(action, "that point is off the screen",
                                origin=target.origin, point=(target.x, target.y))
@@ -450,8 +481,30 @@ def _move_to(point: Point) -> None:
 # ---------------------------------------------------------------------------
 # Pointer
 # ---------------------------------------------------------------------------
+_RISKY_CLICK_LABELS = re.compile(
+    r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|ok|okay|yes|agree|accept|continue|proceed|allow|authorize|login|sign.?in|log.?in|authenticate|transfer|checkout|order|subscribe|cancel subscription|save|overwrite|replace|install|uninstall|format|erase|wipe|revoke|grant|restart|reboot|shutdown|upload|share|sync|export|import|connect|pair)\b|"
+    r"\b(да|войти)\b|установ|сохран|перезапуст|выключ|формат|разреш|отозва|поделиться|загруз|синхрониз|подключ|экспорт|импорт|ulash|yuklash|sinxron|bog['’]lash|o['’]rnat|saqla|qayta.?ishga.?tushir|ruxsat|отправ|послать|удал|стереть|купить|покуп|оплат|плат[её]ж|заказ|оформ|подпис|публиков|подтверд|перевод|отмен|авториз|"
+    r"yubor|jo['’]nat|o['’]chir|sotib|to['’]lov|buyurtma|tasdiq|obuna|bekor|kirish",
+    re.IGNORECASE,
+)
+_GENERIC_CLICK_LABELS = {"button", "link", "control", "element", "item", "click", "press"}
+
+
+def _requires_click_confirmation(target: Target) -> bool:
+    if isinstance(target, Point):
+        return True
+    label = str(getattr(target, "label", "") or "").strip().casefold()
+    words = re.findall(r"[^\W_]+", label, flags=re.UNICODE)
+    return (
+        not words
+        or all(word in _GENERIC_CLICK_LABELS or word.isdigit() for word in words)
+        or bool(_RISKY_CLICK_LABELS.search(label))
+    )
+
+
 def click(target: Target, *, button: str = "left", clicks: int = 1,
-          expect_process: str = "", hold: tuple = ()) -> Act:
+          expect_process: str = "", hold: tuple = (),
+          confirmed: bool = False) -> Act:
     """Click a control.
 
     `expect_process` is the executable the caller believes owns this control.
@@ -462,6 +515,14 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
     action = {1: "click", 2: "double_click", 3: "triple_click"}.get(clicks, "click")
     if button == "right":
         action = "right_click"
+
+    if not confirmed and _requires_click_confirmation(target):
+        return _fail(
+            action,
+            "this target may submit, send, delete, authenticate or otherwise change external state; use the confirmation-gated computer_control click action",
+            target=getattr(target, "label", ""),
+            origin=getattr(target, "origin", "element"),
+        )
 
     ok, why = available()
     if not ok:
@@ -989,6 +1050,38 @@ def _chord_windows(parts: list) -> bool:
         return False
 
 
+_RISKY_SHORTCUTS = (
+    {"alt", "f4"},
+    {"ctrl", "w"},
+    {"ctrl", "q"},
+    {"ctrl", "shift", "w"},
+    {"ctrl", "shift", "delete"},
+    {"shift", "delete"},
+    {"ctrl", "enter"},
+    {"ctrl", "shift", "enter"},
+    {"ctrl", "r"},
+    {"alt", "left"},
+    {"alt", "right"},
+    {"f5"},
+    {"ctrl", "s"},
+    {"ctrl", "shift", "s"},
+    {"ctrl", "v"},
+    {"shift", "insert"},
+    {"win", "r"},
+    {"winleft", "r"},
+    {"winright", "r"},
+    {"ctrl", "alt", "t"},
+)
+
+
+def _requires_confirmation(parts: list[str]) -> bool:
+    keys = {str(part).casefold() for part in parts}
+    return (
+        bool(keys & {"enter", "return", "delete", "del"})
+        or any(keys == shortcut for shortcut in _RISKY_SHORTCUTS)
+    )
+
+
 def press(keys: str, *, presses: int = 1) -> Act:
     """A key or a chord: "enter", "esc", "ctrl+s", "alt+tab", "ctrl+shift+n"."""
     ok, why = available()
@@ -1000,6 +1093,12 @@ def press(keys: str, *, presses: int = 1) -> Act:
         return _fail("press", "no key was given")
     if _self_has_keyboard():
         return _fail("press", SELF_FOCUS, target="+".join(parts))
+    if _requires_confirmation(parts):
+        return _fail(
+            "press",
+            "this key or shortcut may submit, delete, close an application, or open a command launcher; use the confirmation-gated computer_control action",
+            target="+".join(parts),
+        )
 
     presses = max(1, min(50, int(presses or 1)))
     try:
@@ -1084,6 +1183,33 @@ def type_text(text: str, *, target: Optional[Target] = None,
         time.sleep(HOVER_S)
     elif _self_has_keyboard():
         return _fail("type", SELF_FOCUS)
+    else:
+        # A target-less type call must prove the focused control is a normal
+        # text field. A password/payment/identity control or degraded tree is
+        # never overridden by this lower-level actuator.
+        try:
+            from core import screenview
+            view = screenview.look()
+            focused = [element for element in view.elements if element.focused]
+            if any(element.protected for element in focused):
+                return _fail(
+                    "type",
+                    "the focused control is a protected password, payment or identity field; the user must type into it manually",
+                )
+            if view.degraded or not focused:
+                return _fail(
+                    "type",
+                    "the focused field cannot be verified; target a visible accessible text field first",
+                )
+            if not any(element.role in (
+                screenview.ROLE_EDIT, screenview.ROLE_COMBOBOX, screenview.ROLE_TEXT
+            ) for element in focused):
+                return _fail(
+                    "type",
+                    "the focused control is not a verified text-entry field",
+                )
+        except Exception:
+            return _fail("type", "the focused field could not be checked safely")
 
     if clear_first:
         if target is None:

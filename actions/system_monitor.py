@@ -5,6 +5,7 @@ Zero subprocess calls on all platforms — uses ctypes/pynvml/psutil/wmi only.
 import ctypes
 import platform
 import time
+from pathlib import Path
 
 import psutil
 
@@ -15,6 +16,8 @@ DEFAULT_THRESHOLDS = {
     "ram":  90.0,
     "temp": 85.0,
     "gpu":  95.0,
+    "disk": 90.0,
+    "battery": 15.0,
 }
 
 _COOLDOWN   = 300
@@ -122,15 +125,95 @@ def get_system_status() -> dict:
     uptime_h    = int(uptime_secs // 3600)
     uptime_m    = int((uptime_secs % 3600) // 60)
 
+    # Optional telemetry is isolated so an unsupported sensor never breaks
+    # the core CPU/RAM snapshot.
+    disk_data = None
+    try:
+        root = Path.home().anchor or "/"
+        disk = psutil.disk_usage(root)
+        disk_data = {
+            "percent": round(disk.percent, 1),
+            "used_gb": round(disk.used / 1024 ** 3, 1),
+            "free_gb": round(disk.free / 1024 ** 3, 1),
+            "total_gb": round(disk.total / 1024 ** 3, 1),
+        }
+    except Exception:
+        pass
+
+    network_data = None
+    try:
+        net = psutil.net_io_counters()
+        if net:
+            network_data = {
+                "bytes_sent": int(net.bytes_sent),
+                "bytes_received": int(net.bytes_recv),
+            }
+    except Exception:
+        pass
+
+    battery_data = None
+    try:
+        battery = psutil.sensors_battery()
+        if battery is not None:
+            battery_data = {
+                "percent": round(float(battery.percent), 1),
+                "plugged_in": bool(battery.power_plugged),
+                "seconds_left": (
+                    int(battery.secsleft)
+                    if battery.secsleft >= 0 else None
+                ),
+            }
+    except Exception:
+        pass
+
+    top_processes = []
+    try:
+        for proc in psutil.process_iter(["pid", "name", "memory_info", "memory_percent"]):
+            try:
+                info = proc.info
+                mem = info.get("memory_info")
+                top_processes.append({
+                    "pid": int(info.get("pid") or 0),
+                    "name": str(info.get("name") or "unknown")[:80],
+                    "memory_mb": round(mem.rss / 1024 ** 2, 1) if mem else 0.0,
+                    "memory_percent": round(float(info.get("memory_percent") or 0), 1),
+                })
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+        top_processes.sort(key=lambda item: item["memory_mb"], reverse=True)
+        top_processes = top_processes[:5]
+    except Exception:
+        top_processes = []
+
+    swap_data = None
+    try:
+        swap = psutil.swap_memory()
+        swap_data = {
+            "percent": round(swap.percent, 1),
+            "used_gb": round(swap.used / 1024 ** 3, 1),
+            "total_gb": round(swap.total / 1024 ** 3, 1),
+        }
+    except Exception:
+        pass
+
     return {
         "cpu_percent":   round(cpu, 1),
+        "cpu_cores":     psutil.cpu_count(logical=True),
+        "cpu_name":      platform.processor() or platform.machine(),
         "ram_percent":   round(ram.percent, 1),
-        "ram_used_gb":   round(ram.used   / 1024 ** 3, 1),
-        "ram_total_gb":  round(ram.total  / 1024 ** 3, 1),
+        "ram_used_gb":   round(ram.used / 1024 ** 3, 1),
+        "ram_available_gb": round(ram.available / 1024 ** 3, 1),
+        "ram_total_gb":  round(ram.total / 1024 ** 3, 1),
+        "swap":          swap_data,
+        "disk":          disk_data,
+        "network":       network_data,
+        "battery":       battery_data,
+        "top_processes": top_processes,
         "cpu_temp_c":    round(temp, 1) if temp > 0 else None,
-        "gpu_percent":   round(gpu,  1) if gpu  >= 0 else None,
+        "gpu_percent":   round(gpu, 1) if gpu >= 0 else None,
         "uptime":        f"{uptime_h}h {uptime_m}m",
         "process_count": len(psutil.pids()),
+        "os":            platform.platform(),
     }
 
 
@@ -196,5 +279,29 @@ class SystemMonitor:
                 "Briefly inform the user in their language."
             )
             self._record("gpu")
+
+        try:
+            disk = psutil.disk_usage(Path.home().anchor or "/")
+            if disk.percent >= self.thresholds["disk"] and self._can_alert("disk"):
+                alerts.append(
+                    f"[SYSTEM_ALERT] System drive is {disk.percent:.0f}% full. "
+                    "Warn the user and recommend freeing space before large downloads or updates."
+                )
+                self._record("disk")
+        except Exception:
+            pass
+
+        try:
+            battery = psutil.sensors_battery()
+            if (battery is not None and not battery.power_plugged
+                    and battery.percent <= self.thresholds["battery"]
+                    and self._can_alert("battery")):
+                alerts.append(
+                    f"[SYSTEM_ALERT] Battery is low ({battery.percent:.0f}%) and the computer is not plugged in. "
+                    "Warn the user in their language."
+                )
+                self._record("battery")
+        except Exception:
+            pass
 
         return " ".join(alerts) if alerts else None

@@ -78,6 +78,15 @@ _SECRET_RE = re.compile(
     r".*(secret|credential|password|passwd|token|api[_-]?keys?).*"
     r"\.(json|ya?ml|toml|ini|cfg|conf|txt|env|properties|xml))$",
     re.IGNORECASE)
+_SECRET_DIR_RE = re.compile(
+    r"(^|/)(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.config/(gcloud|gh|rclone))(/|$)",
+    re.IGNORECASE,
+)
+_SECRET_STORE_NAME_RE = re.compile(
+    r"(^|/)(credentials?|credential|\.netrc|\.npmrc|\.pypirc|\.git-credentials|"
+    r"auth\.json|cookies(\.sqlite)?|login data|web data|local state|logins\.json|key4\.db|cert9\.db)$",
+    re.IGNORECASE,
+)
 
 
 def _ignore_patterns(folder: Path) -> list[str]:
@@ -125,8 +134,9 @@ class Protection:
 
     def reason(self, rel: str) -> str:
         rel = rel.replace("\\", "/").lstrip("/")
-        if _SECRET_RE.search(rel):
-            return "it looks like a file of secrets (keys, tokens, passwords)"
+        if (_SECRET_RE.search(rel) or _SECRET_DIR_RE.search(rel)
+                or _SECRET_STORE_NAME_RE.search(rel)):
+            return "it looks like a file or directory of secrets (keys, tokens, passwords)"
         if rel != ".gitignore" and _ignored(rel, self.patterns):
             return "the project's .gitignore keeps it out of the code (local settings, data or output)"
         return ""

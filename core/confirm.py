@@ -37,6 +37,9 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
+
+from core import security_audit
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -53,6 +56,7 @@ class _Pending:
     detail:  str
     run:     Callable[[], str]
     at:      float
+    request_id: str
     # Plugins written for Torvis (the same file runs in both) pass these:
     # what to do with the result once it ran, and what to do when it is
     # cancelled, expires or cannot be asked - a caller waiting on the answer
@@ -66,7 +70,7 @@ _lock = threading.Lock()
 
 # Set once at startup by main.py. Signature: (title, detail) -> None for show,
 # and () -> None for hide. Both are marshalled onto the Qt thread by the UI.
-_show_cb: Optional[Callable[[str, str], None]] = None
+_show_cb: Optional[Callable[[str, str, str], None]] = None
 _hide_cb: Optional[Callable[[], None]] = None
 _log_cb:  Optional[Callable[[str], None]] = None
 
@@ -101,36 +105,77 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
             on_behalf: bool = False) -> str:
     """Park an irreversible action behind the on-screen gate.
 
-    `report(result)` receives what `run` returned once it ran; `on_cancel()`
-    is called when it is cancelled, expires or cannot be asked. `always` and
-    `on_behalf` are accepted for plugins written for Torvis: here every such
-    step is simply asked, as a plain confirmation.
-
-    Returns the sentence the tool should hand back to the model — phrased as an
-    instruction so the assistant asks the user out loud in their own language,
-    rather than reading an English string verbatim."""
+    The audit trail stores only event metadata and an opaque request ID. It
+    deliberately excludes the title, detail, path and action payload.
+    """
     global _pending
 
+    request_id = uuid.uuid4().hex
+    category = key.split(":", 1)[0] if key else "unknown"
+
     if _show_cb is None:
-        # No interface bound (headless, or a very early call). Refuse rather
-        # than silently performing something irreversible.
+        security_audit.record(
+            "confirmation_unavailable", request_id=request_id, category=category
+        )
         _call(on_cancel)
         return (f"I cannot confirm '{title}' right now because the interface is "
                 f"not available, so I have not done it.")
 
+    expired = None
+    blocked_title = ""
+    now = time.monotonic()
     with _lock:
-        _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic(),
-                            report=report, on_cancel=on_cancel)
+        if _pending is not None:
+            if now - _pending.at <= TIMEOUT_SECONDS:
+                blocked_title = _pending.title
+            else:
+                expired = _pending
+                _pending = None
+
+        if not blocked_title:
+            pending = _Pending(
+                key=key, title=title, detail=detail,
+                run=run, at=now, request_id=request_id,
+                report=report, on_cancel=on_cancel,
+            )
+            _pending = pending
+
+    if blocked_title:
+        security_audit.record(
+            "confirmation_blocked_pending",
+            request_id=request_id,
+            category=category,
+        )
+        return (
+            f"Another confirmation is already waiting for the user "
+            f"({blocked_title}). Do not start this action yet; wait "
+            f"for the user to confirm or cancel the pending request."
+        )
+
+    if expired is not None:
+        security_audit.record(
+            "confirmation_expired",
+            request_id=expired.request_id,
+            category=expired.key.split(":", 1)[0] if expired.key else "unknown",
+        )
+        _log(f"SYS: Confirmation expired — {expired.title}")
+        _call(expired.on_cancel)
 
     try:
-        _show_cb(title, detail)
+        _show_cb(title, detail, request_id)
     except Exception as e:
         with _lock:
-            _pending = None
+            if _pending is pending:
+                _pending = None
+        security_audit.record(
+            "confirmation_ui_failed", request_id=request_id, category=category
+        )
         _call(on_cancel)
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
+    security_audit.record(
+        "confirmation_requested", request_id=request_id, category=category
+    )
     _log(f"SYS: Awaiting confirmation — {title}")
     return (
         f"[CONFIRMATION_PENDING] I have put a confirmation on screen for: {title}. "
@@ -138,17 +183,28 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
         f"them to confirm it on the HUD before you do it. Do not claim it is done."
     )
 
+def resolve(accepted: bool, request_id: str) -> None:
+    """Consume only the exact confirmation currently shown to the user.
 
-def resolve(accepted: bool) -> None:
-    """Called by the UI when the user presses CONFIRM or CANCEL.
-
-    Runs the stored callable on a worker thread — this is invoked from the Qt
-    thread, and shutting the machine down from inside a button handler would
-    freeze the interface on its way out."""
+    The request ID travels with the HUD button event. A delayed click from an
+    expired or replaced banner must never approve a newer pending action.
+    """
     global _pending
 
     with _lock:
-        p, _pending = _pending, None
+        stale = _pending is None or not request_id or _pending.request_id != request_id
+        if stale:
+            p = None
+        else:
+            p, _pending = _pending, None
+
+    if stale:
+        security_audit.record(
+            "confirmation_stale_response",
+            request_id=request_id or "missing",
+            category="unknown",
+        )
+        return
 
     if _hide_cb:
         try:
@@ -156,31 +212,48 @@ def resolve(accepted: bool) -> None:
         except Exception:
             pass
 
-    if p is None:
-        return
-
+    category = p.key.split(":", 1)[0] if p.key else "unknown"
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
+        security_audit.record(
+            "confirmation_expired", request_id=p.request_id, category=category
+        )
         _log(f"SYS: Confirmation expired — {p.title}")
         _call(p.on_cancel)
         return
 
     if not accepted:
+        security_audit.record(
+            "confirmation_rejected", request_id=p.request_id, category=category
+        )
         _log(f"SYS: Cancelled — {p.title}")
         _call(p.on_cancel)
         return
 
+    security_audit.record(
+        "confirmation_accepted", request_id=p.request_id, category=category
+    )
+
     def _worker():
         try:
             result = p.run() or "Done."
+            security_audit.record(
+                "confirmation_execution_succeeded",
+                request_id=p.request_id,
+                category=category,
+            )
             _log(f"SYS: Confirmed — {p.title}. {result}")
         except Exception as e:
             result = f"It failed: {e}"
+            security_audit.record(
+                "confirmation_execution_failed",
+                request_id=p.request_id,
+                category=category,
+            )
             _log(f"ERR: {p.title} failed — {e}")
         _call(p.report, str(result))
 
     threading.Thread(target=_worker, daemon=True,
-                     name=f"confirm-{p.key}").start()
-
+                     name=f"confirm-{category}").start()
 
 def pending_title() -> str:
     """'' when nothing is waiting. Lets an action avoid stacking two banners."""
@@ -199,7 +272,13 @@ def withdraw(key: str) -> bool:
     with _lock:
         if _pending is None or _pending.key != key:
             return False
+        p = _pending
         _pending = None
+    security_audit.record(
+        "confirmation_withdrawn",
+        request_id=p.request_id,
+        category=p.key.split(":", 1)[0] if p.key else "unknown",
+    )
     if _hide_cb:
         try:
             _hide_cb()

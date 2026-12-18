@@ -1,6 +1,7 @@
 import os
 import shutil
 import platform
+import stat
 from pathlib import Path
 from datetime import datetime
 
@@ -10,6 +11,7 @@ try:
 except ImportError:
     _SEND2TRASH = False
 
+from core import confirm, outcome
 from core.undo import push_undo
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -94,16 +96,59 @@ _SAFE_ROOTS: list[Path] = [
     Path.home(),
 ]
 
+def _is_reparse_point(path: Path) -> bool:
+    """Detect symlinks and Windows junctions/reparse points without following them."""
+    metadata = path.lstat()
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return stat.S_ISLNK(metadata.st_mode) or bool(attributes & reparse_flag)
+
+
 def _is_safe_path(target: Path) -> bool:
-    """Is the given path inside _SAFE_ROOTS? If not, reject the operation."""
+    """Confine paths to the user profile and reject symlink/junction traversal.
+
+    Check lexical path components before resolving them: resolving first would
+    hide a junction or symlink that redirects an operation elsewhere. Missing
+    tail components are allowed for safe file/folder creation.
+    """
     try:
-        resolved = target.resolve()
-        return any(
-            resolved == root.resolve() or resolved.is_relative_to(root.resolve())
-            for root in _SAFE_ROOTS
-        )
+        candidate = Path(os.path.abspath(os.fspath(Path(target).expanduser())))
+        for root in _SAFE_ROOTS:
+            lexical_root = Path(os.path.abspath(os.fspath(root.expanduser())))
+            try:
+                relative = candidate.relative_to(lexical_root)
+            except ValueError:
+                continue
+
+            current = lexical_root
+            for part in relative.parts:
+                current = current / part
+                try:
+                    if _is_reparse_point(current):
+                        return False
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    return False
+
+            resolved_root = lexical_root.resolve(strict=True)
+            resolved_target = candidate.resolve(strict=False)
+            return (
+                resolved_target == resolved_root
+                or resolved_target.is_relative_to(resolved_root)
+            )
+        return False
     except Exception:
         return False
+
+
+def _mutation_block_reason(target: Path) -> str:
+    """Prevent model-driven changes to local credential stores and secret files."""
+    try:
+        from core.sensitive_files import sensitive_file_reason
+        return sensitive_file_reason(target)
+    except Exception:
+        return "could not verify whether this path contains secrets"
 
 def _get_desktop() -> Path:
     if _OS == "Linux":
@@ -232,6 +277,9 @@ def create_file(path: str, name: str = "", content: str = "") -> str:
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         target.parent.mkdir(parents=True, exist_ok=True)
         existed = target.exists()
         previous = None
@@ -254,6 +302,9 @@ def create_folder(path: str, name: str = "") -> str:
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         already = target.exists()
         target.mkdir(parents=True, exist_ok=True)
         # Only offer to undo a folder we actually made. "mkdir -p" on something
@@ -272,6 +323,9 @@ def delete_file(path: str, name: str = "") -> str:
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         if not target.exists():
             return f"Not found: {target.name}"
 
@@ -310,6 +364,10 @@ def move_file(path: str, name: str = "", destination: str = "") -> str:
             return f"Access denied (source): {src}"
         if not _is_safe_path(dst):
             return f"Access denied (destination): {dst}"
+        blocked_src = _mutation_block_reason(src)
+        blocked_dst = _mutation_block_reason(dst)
+        if blocked_src or blocked_dst:
+            return f"Change blocked: protected path ({blocked_src or blocked_dst})."
 
         if dst.is_dir():
             dst = dst / src.name
@@ -339,9 +397,16 @@ def copy_file(path: str, name: str = "", destination: str = "") -> str:
             return f"Access denied (source): {src}"
         if not _is_safe_path(dst):
             return f"Access denied (destination): {dst}"
+        blocked_src = _mutation_block_reason(src)
+        blocked_dst = _mutation_block_reason(dst)
+        if blocked_src or blocked_dst:
+            return f"Change blocked: protected path ({blocked_src or blocked_dst})."
 
         if dst.is_dir():
             dst = dst / src.name
+        blocked_dst = _mutation_block_reason(dst)
+        if blocked_dst:
+            return f"Change blocked: protected path ({blocked_dst})."
 
         dst.parent.mkdir(parents=True, exist_ok=True)
 
@@ -374,12 +439,20 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
         target   = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         if not target.exists():
             return f"Not found: {target.name}"
         if not new_name:
             return "No new name provided."
 
         new_path = target.parent / new_name
+        if not _is_safe_path(new_path):
+            return f"Access denied: {new_path}"
+        blocked_destination = _mutation_block_reason(new_path)
+        if blocked_destination:
+            return f"Change blocked: protected path ({blocked_destination})."
         if new_path.exists():
             return f"A file named '{new_name}' already exists here."
 
@@ -404,6 +477,11 @@ def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
         if not target.is_file():
             return f"Not a file: {target.name}"
 
+        from core.sensitive_files import sensitive_file_reason
+        reason = sensitive_file_reason(target)
+        if reason:
+            return f"Read blocked: this file is protected ({reason})."
+
         content = target.read_text(encoding="utf-8", errors="ignore")
         if len(content) > max_chars:
             content = content[:max_chars] + f"\n\n[Truncated — {len(content)} total chars]"
@@ -420,6 +498,9 @@ def write_file(path: str, name: str = "", content: str = "",
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         target.parent.mkdir(parents=True, exist_ok=True)
 
         # Snapshot before writing. None means "did not exist", which is a
@@ -661,58 +742,128 @@ def file_controller(
 
     try:
         if action == "list":
-            return list_files(path)
+            return outcome.untrusted("file-list", list_files(path))
 
         elif action == "create_file":
+            target = (_resolve_path(path) / name) if name else _resolve_path(path)
+            if not _is_safe_path(target):
+                return f"Access denied: {target}"
+            if target.exists():
+                body = params.get("content", "")
+                return confirm.request(
+                    key=f"file-overwrite:{target.resolve()}",
+                    title="Overwrite existing file",
+                    detail=f"Path: {target.resolve()}\n\nExisting contents will be replaced.",
+                    run=lambda p=path, n=name, b=body: create_file(p, name=n, content=b),
+                )
             return create_file(path, name=name, content=params.get("content", ""))
 
         elif action == "create_folder":
             return create_folder(path, name=name)
 
         elif action == "delete":
-            return delete_file(path, name=name)
+            # Deletion is externally visible and may remove irreplaceable data.
+            # Keep it behind the interface-issued human confirmation token.
+            target = (_resolve_path(path) / name) if name else _resolve_path(path)
+            if not _is_safe_path(target):
+                return f"Access denied: {target}"
+            if not target.exists():
+                return f"Not found: {target.name}"
+            return confirm.request(
+                key=f"file-delete:{target.resolve()}",
+                title="Move item to Recycle Bin",
+                detail=f"Path: {target.resolve()}\n\nThe item will be moved to the system Trash/Recycle Bin.",
+                run=lambda p=path, n=name: delete_file(p, name=n),
+            )
 
         elif action == "move":
+            base = _resolve_path(path)
+            src = (base / name) if name else base
+            dst = _resolve_path(params.get("destination", "")) if params.get("destination") else None
+            if dst is not None and dst.is_dir():
+                dst = dst / src.name
+            if dst is not None and dst.exists() and _is_safe_path(src) and _is_safe_path(dst):
+                return confirm.request(
+                    key=f"file-move-overwrite:{dst.resolve()}",
+                    title="Replace destination during file move",
+                    detail=f"Source: {src.resolve()}\nDestination: {dst.resolve()}\n\nAn existing destination may be replaced.",
+                    run=lambda p=path, n=name, d=params.get("destination", ""): move_file(
+                        p, name=n, destination=d
+                    ),
+                )
             return move_file(path, name=name, destination=params.get("destination", ""))
 
         elif action == "copy":
+            base = _resolve_path(path)
+            src = (base / name) if name else base
+            dst = _resolve_path(params.get("destination", "")) if params.get("destination") else None
+            if dst is not None and dst.is_dir():
+                dst = dst / src.name
+            if dst is not None and dst.exists() and _is_safe_path(src) and _is_safe_path(dst):
+                return confirm.request(
+                    key=f"file-copy-overwrite:{dst.resolve()}",
+                    title="Overwrite destination during file copy",
+                    detail=f"Source: {src.resolve()}\nDestination: {dst.resolve()}\n\nThe existing destination file will be replaced.",
+                    run=lambda p=path, n=name, d=params.get("destination", ""): copy_file(
+                        p, name=n, destination=d
+                    ),
+                )
             return copy_file(path, name=name, destination=params.get("destination", ""))
 
         elif action == "rename":
             return rename_file(path, name=name, new_name=params.get("new_name", ""))
 
         elif action == "read":
-            return read_file(path, name=name)
+            return outcome.untrusted("file-content", read_file(path, name=name))
 
         elif action == "write":
+            append = params.get("append", False)
+            target = (_resolve_path(path) / name) if name else _resolve_path(path)
+            if not _is_safe_path(target):
+                return f"Access denied: {target}"
+            if target.exists() and not append:
+                body = params.get("content", "")
+                return confirm.request(
+                    key=f"file-write-overwrite:{target.resolve()}",
+                    title="Replace existing file contents",
+                    detail=f"Path: {target.resolve()}\n\nThe current file contents will be replaced.",
+                    run=lambda p=path, n=name, b=body: write_file(
+                        p, name=n, content=b, append=False
+                    ),
+                )
             return write_file(
                 path, name=name,
                 content=params.get("content", ""),
-                append=params.get("append", False)
+                append=append
             )
 
         elif action == "find":
-            return find_files(
+            return outcome.untrusted("file-search", find_files(
                 name=name or params.get("name", ""),
                 extension=params.get("extension", ""),
                 path=path,
                 max_results=min(int(params.get("max_results", 20)), 50),
-            )
+            ))
 
         elif action == "largest":
-            return get_largest_files(
+            return outcome.untrusted("file-search", get_largest_files(
                 path=path,
                 count=int(params.get("count", 10)),
-            )
+            ))
 
         elif action == "disk_usage":
             return get_disk_usage(path)
 
         elif action == "organize_desktop":
-            return organize_desktop()
+            return confirm.request(
+                key="file-organize-desktop",
+                title="Organize Desktop files",
+                detail="Move Desktop items into categorized folders. Existing files are not intentionally deleted.",
+                run=organize_desktop,
+            )
 
         elif action == "info":
-            return get_file_info(path, name=name)
+            return outcome.untrusted("file-metadata", get_file_info(path, name=name))
 
         else:
             return f"Unknown action: '{action}'"

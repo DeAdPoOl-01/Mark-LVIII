@@ -400,8 +400,13 @@ def window_control(parameters: dict, player=None, **_ignored) -> str:
                 return outcome.failed("window_control", "listing windows is supported on Windows only")
             from core import screenview
             rows = screenview.taskbar_windows()
-            return outcome.done("window_control", open=", ".join(
-                f"{_label(r)}{' (minimized)' if r.get('minimized') else ''}" for r in rows[:20]) or "nothing")
+            window_names = ", ".join(
+                f"{_label(r)}{' (minimized)' if r.get('minimized') else ''}" for r in rows[:20]
+            ) or "nothing"
+            return outcome.done(
+                "window_control",
+                open=outcome.untrusted("window-list", window_names),
+            )
         if _OS == "Darwin":
             ok, said = _mac_do(action, app)
             return outcome.done("window_control", app=app, now=said) if ok else \
