@@ -113,11 +113,12 @@ def _build_google_flights_url(
     return (
         f"{base}"
         f"?q={trip}"
-        f"&tfs=CBwQAhoeEgoyMDI1LTAzLTE1agcIARIDSVNUcgcIARIDTEhS"
+        f"&tfs=CBwQAhoeEgoyMDI1LTAzLTE1agcIARIDSVNUcgcIARIDTEhS"   
         f"&curr=USD"
         f"&cabin={cabin_code}"
         f"&adults={passengers}"
     )
+
 
 
 def _search_flights_browser(
@@ -176,13 +177,12 @@ def _parse_flights_with_gemini(
                 )
             ),
         )
-        text     = re.sub(r"```(?:json)?", "", response.text).strip().rstrip("```").strip()
+        text     = re.sub(r"```(?:json)?", "", response.text).strip().rstrip("`").strip()
         flights  = json.loads(text)
         return flights if isinstance(flights, list) else []
     except Exception as e:
         print(f"[FlightFinder] ⚠️ Gemini parse failed: {e}")
         return []
-
 
 def _format_spoken(
     flights:     list[dict],
