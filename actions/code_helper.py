@@ -158,7 +158,7 @@ def _take_screenshot() -> Path | None:
             try:
                 with os.fdopen(fd, "wb") as stream:
                     pyautogui.screenshot().save(stream, format="PNG")
-                print(f"[Code] 📸 Screenshot: {path}")
+                print(f"[Code] Screenshot: {path}")
                 return path
             except Exception:
                 try:
@@ -168,7 +168,7 @@ def _take_screenshot() -> Path | None:
                 raise
         raise FileExistsError("Could not allocate a unique screenshot filename.")
     except Exception as e:
-        print(f"[Code] ⚠️ Screenshot failed: {e}")
+        print(f"[Code] Screenshot failed: {e}")
         return None
 
 
