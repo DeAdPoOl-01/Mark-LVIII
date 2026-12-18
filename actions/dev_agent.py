@@ -8,9 +8,42 @@ import os
 import shutil
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from core import confirm
+f
+ 
+def _project_file_path(project_dir: Path, raw_path: str) -> Path:
+    """Resolve a model-proposed file path strictly inside its project folder."""
+    raw = str(raw_path or "")
+    normalized = raw.replace("\\", "/")
+    posix = PurePosixPath(normalized)
+    windows = PureWindowsPath(raw)
+    if (
+        not normalized
+        or "\\x00" in normalized
+        or any(ord(ch) < 32 for ch in normalized)
+        or posix.is_absolute()
+        or windows.is_absolute()
+        or bool(windows.drive)
+        or ":" in normalized
+    ):
+        raise ValueError("project file path must be a safe relative path")
+    parts = normalized.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError("project file path cannot contain empty or parent components")
+
+    root = Path(project_dir).resolve()
+    candidate = root
+    for part in parts:
+        candidate = candidate / part
+        if candidate.is_symlink():
+            raise ValueError("project file path cannot traverse symbolic links")
+    resolved = candidate.resolve()
+    if resolved == root or not resolved.is_relative_to(root):
+        raise ValueError("project file path escapes the project directory")
+    return resolved
+
+
 
 
 def get_base_dir():
@@ -192,7 +225,8 @@ def _write_file(
 ) -> str:
     model = _get_model(MODEL_WRITER)
 
-    file_path = file_info["path"]
+    file_path = str(file_info.get("path") or "")
+    safe_path = _project_file_path(project_dir, file_path)
     file_desc = file_info.get("description", "")
     file_imports = file_info.get("imports", [])
 
@@ -255,7 +289,7 @@ Code for {file_path}:"""
         response = model.generate_content(prompt)
         code = _strip_fences(response.text)
 
-        full_path = project_dir / file_path
+        full_path = safe_path
         full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text(code, encoding="utf-8")
 
@@ -487,7 +521,7 @@ Fixed code for {fix_path}:"""
             response = model.generate_content(prompt)
             fixed = _strip_fences(response.text)
 
-            full_path = project_dir / fix_path
+            full_path = _project_file_path(project_dir, fix_path)
             full_path.parent.mkdir(parents=True, exist_ok=True)
             full_path.write_text(fixed, encoding="utf-8")
 
