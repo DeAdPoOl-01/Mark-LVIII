@@ -1266,6 +1266,16 @@ def _element_from_uia(info: Any, eid: int, depth: int, scale: float) -> Optional
         protected = protected or _is_sensitive_field_hint(name, automation_id, help_text)
 
     value = "" if protected else _uia_value(info, role, name)
+    try:
+        focused = bool(getattr(info, "has_keyboard_focus", False))
+    except Exception:
+        focused = False
+    if not focused:
+        try:
+            focused = bool(getattr(raw, "CurrentHasKeyboardFocus", False))
+        except Exception:
+            focused = False
+
 
     # An element with no name, no value and no role worth clicking is scaffolding.
     # Carrying it costs tokens and gives a matcher more chances to be wrong.
@@ -1282,7 +1292,7 @@ def _element_from_uia(info: Any, eid: int, depth: int, scale: float) -> Optional
         eid=eid, role=role, name=name, value=value,
         left=int(round(left * scale)), top=int(round(top * scale)),
         width=int(round(width * scale)), height=int(round(height * scale)),
-        enabled=enabled, focused=False,
+        enabled=enabled, focused=focused,
         scrollable=role in (ROLE_LIST, ROLE_TABLE, ROLE_TREE, ROLE_GROUP),
         depth=depth, protected=protected,
         checked=_uia_checked(info, ctrl.replace(" ", "").lower()),
