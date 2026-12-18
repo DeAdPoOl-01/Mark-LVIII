@@ -1204,6 +1204,19 @@ _RISKY_BROWSER_INTENT = re.compile(
 )
 
 
+_SENSITIVE_BROWSER_TARGET = re.compile(
+    r"password|passcode|one.?time|otp|2fa|verification|security.?code|"
+    r"card.?number|cvv|cvc|pin|bank|credential|login|"
+    r"парол|код.?подтверж|одноразов|кар[тт]|пин|банк|"
+    r"parol|tasdiqlash.?kodi|bir.?martalik|karta|hisob|maxfiy",
+    re.IGNORECASE,
+)
+
+
+def _is_sensitive_browser_target(description: str) -> bool:
+    return bool(_SENSITIVE_BROWSER_TARGET.search(str(description or "")))
+
+
 def _needs_browser_confirmation(description: str) -> bool:
     raw = str(description or "").strip().casefold()
     if _RISKY_BROWSER_INTENT.search(raw):
@@ -1350,12 +1363,48 @@ def browser_control(
             else:
                 result = sess.run(sess.click(selector, text))
         elif action == "type":
-            result = sess.run(sess.type_text(
-                params.get("selector"), params.get("text", ""), params.get("clear_first", True)))
+            selector = str(params.get("selector") or "").strip()
+            typed_text = str(params.get("text") or "")
+            sensitive = _is_sensitive_browser_target(selector)
+            if sensitive or not selector:
+                shown = "[redacted]" if sensitive else typed_text[:300]
+                result = confirm.request(
+                    key=f"browser:type-sensitive:{selector[:80] or 'focused'}",
+                    title="Type into a sensitive or unspecified web field",
+                    detail=(
+                        f"Target: {selector or 'currently focused field'}\n"
+                        f"Text: {shown}\n\n"
+                        "The website may process input automatically; review the target before continuing."
+                    ),
+                    run=lambda s=selector, t=typed_text, clear=params.get("clear_first", True):
+                        sess.run(sess.type_text(s or None, t, clear)),
+                )
+            else:
+                result = sess.run(sess.type_text(
+                    selector, typed_text, params.get("clear_first", True)))
         elif action == "scroll":
             result = sess.run(sess.scroll(params.get("direction", "down"), int(params.get("amount", 500))))
         elif action == "fill_form":
-            result = sess.run(sess.fill_form(params.get("fields", {})))
+            fields = params.get("fields", {})
+            if not isinstance(fields, dict) or not fields:
+                result = outcome.failed("browser_control", "fill_form needs a non-empty fields object")
+            else:
+                preview = []
+                for field, value in list(fields.items())[:20]:
+                    label = str(field)[:100]
+                    shown = "[redacted]" if _is_sensitive_browser_target(label) else str(value)[:200]
+                    preview.append(f"{label}: {shown}")
+                if len(fields) > 20:
+                    preview.append(f"… and {len(fields) - 20} more field(s)")
+                result = confirm.request(
+                    key=f"browser:fill-form:{str(list(fields.keys()))[:100]}",
+                    title="Fill website form fields",
+                    detail=(
+                        "Fields to fill:\n" + "\n".join(preview) +
+                        "\n\nA website may react automatically to field changes. Review before continuing."
+                    ),
+                    run=lambda f=dict(fields): sess.run(sess.fill_form(f)),
+                )
         elif action == "smart_click":
             description = params.get("description", "")
             if _needs_browser_confirmation(description):
@@ -1368,7 +1417,23 @@ def browser_control(
             else:
                 result = sess.run(sess.smart_click(description))
         elif action == "smart_type":
-            result = sess.run(sess.smart_type(params.get("description", ""), params.get("text", "")))
+            description = str(params.get("description") or "").strip()
+            typed_text = str(params.get("text") or "")
+            if _is_sensitive_browser_target(description) or not description:
+                sensitive = _is_sensitive_browser_target(description)
+                shown = "[redacted]" if sensitive else typed_text[:300]
+                result = confirm.request(
+                    key=f"browser:smart-type:{description[:80] or 'unspecified'}",
+                    title="Type into a sensitive or unspecified web field",
+                    detail=(
+                        f"Target: {description or 'unspecified field'}\n"
+                        f"Text: {shown}\n\n"
+                        "The website may process input automatically; review the target before continuing."
+                    ),
+                    run=lambda d=description, t=typed_text: sess.run(sess.smart_type(d, t)),
+                )
+            else:
+                result = sess.run(sess.smart_type(description, typed_text))
         elif action == "get_text":
             result = sess.run(sess.get_text())
         elif action == "get_url":
