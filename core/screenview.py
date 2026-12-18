@@ -1054,13 +1054,14 @@ _UIA_TEXT_LIMIT = 400          # a document can be a novel; a postcondition is n
 _TEXTUAL_ROLES = frozenset({ROLE_EDIT, ROLE_COMBOBOX, ROLE_TEXT, ROLE_SLIDER})
 
 _SENSITIVE_FIELD_HINTS = re.compile(
-    r"password|passcode|one.?time|otp|2fa|verification.?code|security.?code|"
+    r"password|passcode|passphrase|secret|private.?key|api.?key|access.?token|auth.?token|client.?secret|credential|mnemonic|seed.?phrase|recovery.?phrase|wallet|"
+    r"one.?time|otp|2fa|verification.?code|security.?code|"
     r"card.?number|credit.?card|debit.?card|cc.?number|cvv|cvc|"
     r"routing.?number|bank.?account|account.?number|iban|swift.?code|"
     r"social.?security|ssn|tax.?id|passport|pinfl|jshshir|"
-    r"парол|код.?подтверж|одноразов|номер.?карт|кредитн.?карт|"
+    r"парол|секрет|ключ|токен|фраз.?восстанов|сид.?фраз|код.?подтверж|одноразов|номер.?карт|кредитн.?карт|"
     r"сч[её]т.?номер|банковск|паспорт|снилс|инн|"
-    r"parol|tasdiqlash.?kodi|bir.?martalik|karta.?raqami|"
+    r"parol|maxfiy|kalit|token|tiklash.?ibor|tasdiqlash.?kodi|bir.?martalik|karta.?raqami|"
     r"bank.?hisobi|hisob.?raqami|pasport|jshshir|pinfl",
     re.IGNORECASE,
 )
