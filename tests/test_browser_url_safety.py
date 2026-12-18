@@ -108,7 +108,10 @@ class BrowserUrlSafetyTests(unittest.TestCase):
             desktop.mkdir()
             target = desktop / "capture.png"
             target.write_bytes(b"existing")
-            session = SimpleNamespace(run=lambda operation: operation)
+            session = SimpleNamespace(
+                run=lambda operation: operation,
+                screenshot=lambda path, overwrite=False: "saved",
+            )
             with (
                 patch.object(Path, "home", return_value=home),
                 patch.object(browser_control._registry, "get", return_value=session),
