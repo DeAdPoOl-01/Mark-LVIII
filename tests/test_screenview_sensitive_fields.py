@@ -104,7 +104,7 @@ class ScreenviewSensitiveFieldTests(unittest.TestCase):
 
     def test_screenact_refuses_risky_element_click_without_confirmation(self):
         target = screenview.Element(
-            eid=20, role=screenview.ROLE_BUTTON, name="Delete account",
+            eid=20, role=screenview.ROLE_BUTTON, name="Delete account", value="",
             left=10, top=10, width=100, height=40,
         )
         result = screenact.click(target)
