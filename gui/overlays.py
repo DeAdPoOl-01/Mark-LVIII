@@ -675,11 +675,12 @@ class ConfirmBanner(_HudOverlay):
     talking, so this costs no latency — unlike the old gate, which spent two
     tool round trips on every power command."""
 
-    answered = pyqtSignal(bool)
+    answered = pyqtSignal(bool, str)
     _OW = 430
 
-    def __init__(self, title: str, detail: str, parent=None):
+    def __init__(self, title: str, detail: str, request_id: str, parent=None):
         super().__init__(parent)
+        self._request_id = str(request_id)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
             ConfirmBanner {{
@@ -723,7 +724,7 @@ class ConfirmBanner(_HudOverlay):
                 border: 1px solid {C.ACC}; border-radius: 3px; }}
             QPushButton:hover {{ background: rgba(255,107,0,40); }}
         """)
-        yes.clicked.connect(lambda: self.answered.emit(True))
+        yes.clicked.connect(lambda: self.answered.emit(True, self._request_id))
         row.addWidget(yes)
 
         no = QPushButton("CANCEL")
@@ -735,7 +736,7 @@ class ConfirmBanner(_HudOverlay):
                 border: 1px solid {C.BORDER}; border-radius: 3px; }}
             QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
         """)
-        no.clicked.connect(lambda: self.answered.emit(False))
+        no.clicked.connect(lambda: self.answered.emit(False, self._request_id))
         row.addWidget(no)
         lay.addLayout(row)
 
