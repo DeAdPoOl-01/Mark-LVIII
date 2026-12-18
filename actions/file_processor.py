@@ -1023,7 +1023,11 @@ TOOL = {
                 "type": "STRING",
                 "description": "What to do with the file. Examples by type:\nimage: describe | ocr | resize | compress | convert | info\npdf: summarize | extract_text | to_word | info\ndocx/txt: summarize | fix | reformat | translate_hint | word_count | to_bullet\ncsv/excel: analyze | stats | filter | sort | convert | info\njson: validate | format | analyze | to_csv\ncode: explain | review | fix | optimize | run | document | test\naudio: transcribe | trim | convert | info\nvideo: trim | extract_audio | extract_frame | compress | transcribe | info | convert\narchive: list | extract\npptx: summarize | extract_text | analyze"
             },
-            "instruction": {
+                        "file_path": {
+                "type": "STRING",
+                "description": "Path to the file. The desktop app replaces this with the UI-selected file; background tasks restrict relative paths to their own task folder."
+            },
+"instruction": {
                 "type": "STRING",
                 "description": "Free-form instruction if action doesn't cover it. E.g. 'translate this to Turkish', 'find all email addresses'"
             },
