@@ -70,7 +70,7 @@ _lock = threading.Lock()
 
 # Set once at startup by main.py. Signature: (title, detail) -> None for show,
 # and () -> None for hide. Both are marshalled onto the Qt thread by the UI.
-_show_cb: Optional[Callable[[str, str], None]] = None
+_show_cb: Optional[Callable[[str, str, str], None]] = None
 _hide_cb: Optional[Callable[[], None]] = None
 _log_cb:  Optional[Callable[[str], None]] = None
 
@@ -162,7 +162,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
         _call(expired.on_cancel)
 
     try:
-        _show_cb(title, detail)
+        _show_cb(title, detail, request_id)
     except Exception as e:
         with _lock:
             if _pending is pending:
@@ -183,11 +183,22 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
         f"them to confirm it on the HUD before you do it. Do not claim it is done."
     )
 
-def resolve(accepted: bool) -> None:
-    """Consume the one pending request exactly once and run it off the Qt thread."""
+def resolve(accepted: bool, request_id: str) -> None:
+    """Consume only the exact confirmation currently shown to the user.
+
+    The request ID travels with the HUD button event. A delayed click from an
+    expired or replaced banner must never approve a newer pending action.
+    """
     global _pending
 
     with _lock:
+        if _pending is None or not request_id or _pending.request_id != request_id:
+            security_audit.record(
+                "confirmation_stale_response",
+                request_id=request_id or "missing",
+                category="unknown",
+            )
+            return
         p, _pending = _pending, None
 
     if _hide_cb:
@@ -195,9 +206,6 @@ def resolve(accepted: bool) -> None:
             _hide_cb()
         except Exception:
             pass
-
-    if p is None:
-        return
 
     category = p.key.split(":", 1)[0] if p.key else "unknown"
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
