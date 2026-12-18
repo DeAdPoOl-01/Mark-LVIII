@@ -58,6 +58,8 @@ MAX_COMMAND_CHARS = 4000
 MAX_AUDIO_FRAME_BYTES = 64 * 1024
 MAX_PENDING_COMMANDS = 50
 _DEVICE_TOKEN_TTL_SECONDS = 30 * 24 * 3600
+MAX_ACTIVE_SESSIONS = 32
+MAX_PAIRED_DEVICES = 20
 
 
 def _make_uploads_dir() -> Path:
@@ -861,9 +863,39 @@ class DashboardServer:
 
     # ── one-time key management ───────────────────────────────────────────
 
-    def new_key(self, expiry_secs: int = 600) -> str:
+    def _prune_auth_state(self) -> None:
+        """Expire stale sessions and discard KDF keys no live session needs."""
         now = time.time()
-        self._pending_keys = {k: v for k, v in self._pending_keys.items() if v > now}
+        self._tokens = {
+            token: issued for token, issued in self._tokens.items()
+            if now - issued <= _TOKEN_TTL_SECONDS
+        }
+        self._token_keys = {
+            token: key for token, key in self._token_keys.items()
+            if token in self._tokens
+        }
+        self._device_sessions = {
+            token: device for token, device in self._device_sessions.items()
+            if now - float(device.get("issued_at", 0)) <= _DEVICE_TOKEN_TTL_SECONDS
+        }
+        self._pending_keys = {
+            key: expiry for key, expiry in self._pending_keys.items()
+            if expiry > now
+        }
+        active_keys = set(self._token_keys.values())
+        active_keys.update(
+            str(device.get("session_key") or "")
+            for device in self._device_sessions.values()
+        )
+        self._aes_cache = {
+            key: value for key, value in self._aes_cache.items()
+            if key in active_keys
+        }
+
+
+    def new_key(self, expiry_secs: int = 600) -> str:
+        self._prune_auth_state()
+        now = time.time()
         key = ''.join(secrets.choice(_KEY_CHARS) for _ in range(8))
         self._pending_keys[key] = now + expiry_secs
         return key
@@ -938,8 +970,8 @@ class DashboardServer:
         app = FastAPI(docs_url=None, redoc_url=None)
 
         def _valid(tok: str) -> bool:
-            """Is this token live? Expired ones are dropped as they are found,
-            which keeps the sweep free and needs no background timer."""
+            """Validate a token after pruning expired in-memory auth state."""
+            self._prune_auth_state()
             if not tok:
                 return False
             issued = self._tokens.get(tok)
@@ -1006,7 +1038,13 @@ class DashboardServer:
                 return JSONResponse({"ok": False, "error": "Invalid request."},
                                     status_code=400)
             entered = str(body.get("pin", "")).strip().upper()
-            now     = time.time()
+            self._prune_auth_state()
+            now = time.time()
+            if len(self._tokens) >= MAX_ACTIVE_SESSIONS:
+                return JSONResponse(
+                    {"ok": False, "error": "Too many active sessions. Revoke an old session first."},
+                    status_code=429,
+                )
             if entered in self._pending_keys and self._pending_keys[entered] > now:
                 self._throttle.clear(who)
                 del self._pending_keys[entered]          # one-time use
@@ -1037,7 +1075,20 @@ class DashboardServer:
                     headers={"Retry-After": str(int(wait) + 1),
                              "Cache-Control": "no-store"},
                 )
+            self._prune_auth_state()
             now = time.time()
+            if len(self._tokens) >= MAX_ACTIVE_SESSIONS:
+                return HTMLResponse(
+                    "<h2>Too many active sessions</h2><p>Revoke an old device session in JARVIS first.</p>",
+                    status_code=429,
+                    headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+                )
+            if len(self._device_sessions) >= MAX_PAIRED_DEVICES:
+                return HTMLResponse(
+                    "<h2>Device limit reached</h2><p>Revoke paired devices in JARVIS before pairing another.</p>",
+                    status_code=429,
+                    headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+                )
             if not key or key not in self._pending_keys or self._pending_keys[key] <= now:
                 self._throttle.record_failure(who)
                 return HTMLResponse("""<!DOCTYPE html>
@@ -1111,6 +1162,7 @@ class DashboardServer:
                 )
             # Persistent pairing credential is an HttpOnly, Secure,
             # SameSite=Strict cookie; page JavaScript cannot read or exfiltrate it.
+            self._prune_auth_state()
             dev_tok = (req.cookies.get("jarvis_device") or "").strip()
             device = self._device_sessions.get(dev_tok)
             if not device:
@@ -1136,6 +1188,11 @@ class DashboardServer:
                 return response
 
             self._throttle.clear(who)
+            if len(self._tokens) >= MAX_ACTIVE_SESSIONS:
+                return JSONResponse(
+                    {"ok": False, "error": "Too many active sessions. Revoke an old session first."},
+                    status_code=429,
+                )
             session_key = device["session_key"]
             # Device credentials are one-time: rotate on every successful
             # reconnect so a copied old token cannot be replayed afterwards.
@@ -1190,6 +1247,7 @@ class DashboardServer:
             self._token_keys = {k: v for k, v in self._token_keys.items() if k == mine}
             if keep is not None:
                 self._tokens[mine] = keep
+            self._prune_auth_state()
             response = JSONResponse({"ok": True, "revoked": count, "sessions_ended": live})
             response.delete_cookie(
                 "jarvis_device", path="/api/device-login",
