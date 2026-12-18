@@ -95,7 +95,7 @@ def _is_reparse_point(path: Path) -> bool:
         raise PermissionError("task path metadata could not be inspected safely") from exc
     attributes = getattr(metadata, "st_file_attributes", 0)
     reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-    return path.is_symlink() or bool(attributes & reparse_flag)
+    return stat.S_ISLNK(metadata.st_mode) or bool(attributes & reparse_flag)
 
 
 def _inside(root: Path, rel: str) -> Path:
