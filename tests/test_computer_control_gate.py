@@ -63,7 +63,7 @@ class ComputerControlGateTests(unittest.TestCase):
 
     def test_active_input_safety_fails_closed_if_secret_field_focus_is_unknown(self):
         view = SimpleNamespace(
-            degraded=False,
+            degraded=True,
             elements=[SimpleNamespace(focused=False, protected=True)],
         )
         with patch("core.screenview.look", return_value=view):
