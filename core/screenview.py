@@ -1057,7 +1057,7 @@ _SENSITIVE_FIELD_HINTS = re.compile(
     r"password|passcode|one.?time|otp|2fa|verification.?code|security.?code|"
     r"card.?number|credit.?card|debit.?card|cc.?number|cvv|cvc|"
     r"routing.?number|bank.?account|account.?number|iban|swift.?code|"
-    r"social.?security|\\bssn\\b|tax.?id|passport|pinfl|jshshir|"
+    r"social.?security|ssn|tax.?id|passport|pinfl|jshshir|"
     r"парол|код.?подтверж|одноразов|номер.?карт|кредитн.?карт|"
     r"сч[её]т.?номер|банковск|паспорт|снилс|инн|"
     r"parol|tasdiqlash.?kodi|bir.?martalik|karta.?raqami|"
