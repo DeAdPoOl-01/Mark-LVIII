@@ -876,20 +876,6 @@ def _safe_extract_archive(archive_path: Path, destination: Path) -> str:
                                 src, dst, member.size,
                                 _ARCHIVE_MAX_UNPACKED_BYTES - written_total,
                             )
-        else:
-            with tarfile.open(source, mode="r:*") as tf:
-                for kind, member, target in entries:
-                    relative = target.relative_to(dest)
-                    out = temp_root / relative
-                    if member.isdir():
-                        out.mkdir(parents=True, exist_ok=True)
-                    else:
-                        out.parent.mkdir(parents=True, exist_ok=True)
-                        src = tf.extractfile(member)
-                        if src is None:
-                            raise ValueError(f"Could not read archive entry: {member.name}")
-                        with src, out.open("xb") as dst:
-                            shutil.copyfileobj(src, dst)
         if dest.exists():
             dest.rmdir()
         temp_root.rename(dest)
