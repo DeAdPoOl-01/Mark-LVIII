@@ -552,6 +552,21 @@ def _active_window_title() -> str:
         return ""
 
 
+def _active_input_safety() -> str:
+    """protected | safe | unknown for the currently focused UIA field."""
+    try:
+        from core import screenview
+        view = screenview.look()
+        focused = [element for element in view.elements if element.focused]
+        if any(element.protected for element in focused):
+            return "protected"
+        if view.degraded or not focused:
+            return "unknown"
+        return "safe"
+    except Exception:
+        return "unknown"
+
+
 def _needs_text_confirmation(window_title: str, text: str) -> bool:
     title = str(window_title or "")
     body = str(text or "")
@@ -670,7 +685,13 @@ def computer_control(
         if action == "type":
             text = str(params.get("text") or "")
             window_title = _active_window_title()
-            if _needs_text_confirmation(window_title, text):
+            input_safety = _active_input_safety()
+            if input_safety == "protected":
+                return outcome.failed(
+                    "computer_control",
+                    "This is a protected password, payment or identity field. The user must type into it manually.",
+                )
+            if input_safety == "unknown" or _needs_text_confirmation(window_title, text):
                 return confirm.request(
                     key=f"computer-control:type:{window_title[:80] or 'multiline'}",
                     title="Type text into an active communication or command window",
@@ -686,7 +707,13 @@ def computer_control(
         if action == "smart_type":
             text = str(params.get("text") or "")
             window_title = _active_window_title()
-            if _needs_text_confirmation(window_title, text):
+            input_safety = _active_input_safety()
+            if input_safety == "protected":
+                return outcome.failed(
+                    "computer_control",
+                    "This is a protected password, payment or identity field. The user must type into it manually.",
+                )
+            if input_safety == "unknown" or _needs_text_confirmation(window_title, text):
                 return confirm.request(
                     key=f"computer-control:smart-type:{window_title[:80] or 'multiline'}",
                     title="Type text into an active communication or command window",
@@ -768,7 +795,13 @@ def computer_control(
         if action == "paste":
             text = str(params.get("text") or "")
             window_title = _active_window_title()
-            if _needs_text_confirmation(window_title, text):
+            input_safety = _active_input_safety()
+            if input_safety == "protected":
+                return outcome.failed(
+                    "computer_control",
+                    "This is a protected password, payment or identity field. The user must type into it manually.",
+                )
+            if input_safety == "unknown" or _needs_text_confirmation(window_title, text):
                 return confirm.request(
                     key=f"computer-control:paste:{window_title[:80] or 'multiline'}",
                     title="Paste text into an active communication or command window",
