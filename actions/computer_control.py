@@ -546,7 +546,7 @@ def _screen_click_cloud(description: str) -> str:
 
 _RISKY_UI_INTENT = re.compile(
     r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|ok|okay|yes|agree|accept|continue|proceed|allow|authorize|login|sign.?in|log.?in|authenticate|"
-    r"transfer|checkout|order|subscribe|cancel subscription)\b|"
+    r"transfer|checkout|order|subscribe|cancel subscription|save|overwrite|replace|install|uninstall|format|erase|wipe|revoke|grant|restart|reboot|shutdown)\b|"
     r"\bда\b|\bha\b|войти|авториз|kirish|отправ|послать|удал|стереть|купить|покуп|оплат|плат[её]ж|заказ|"
     r"оформ|подпис|публиков|опубликов|подтверд|перевод|отмен|"
     r"yubor|jo['’]nat|o['’]chir|sotib|to['’]lov|buyurtma|tasdiq|obuna|bekor",
