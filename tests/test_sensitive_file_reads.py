@@ -22,6 +22,18 @@ class SensitiveFileReadTests(unittest.TestCase):
             self.assertIn("credential store", sensitive_file_reason(ssh_key))
             self.assertIn("credential store", sensitive_file_reason(aws_credentials))
 
+    def test_blocks_browser_profile_credential_databases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            chrome_cookies = root / "Chrome" / "User Data" / "Default" / "Cookies"
+            firefox_logins = root / "Firefox" / "Profiles" / "default" / "logins.json"
+            chrome_cookies.parent.mkdir(parents=True)
+            firefox_logins.parent.mkdir(parents=True)
+            chrome_cookies.write_text("private-cookie-data", encoding="utf-8")
+            firefox_logins.write_text("private-login-data", encoding="utf-8")
+            self.assertIn("credential store", sensitive_file_reason(chrome_cookies))
+            self.assertIn("credential store", sensitive_file_reason(firefox_logins))
+
     def test_allows_ordinary_source_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "main.py"
