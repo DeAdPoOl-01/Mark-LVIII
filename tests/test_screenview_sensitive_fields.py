@@ -68,7 +68,7 @@ class ScreenviewSensitiveFieldTests(unittest.TestCase):
         point, refusal = screenact._resolve(element, "type", for_typing=True)
         self.assertIsNone(point)
         self.assertIsNotNone(refusal)
-        self.assertIn("user has to type", refusal.reason)
+        self.assertIn("user has to type", refusal.error)
 
 
 if __name__ == "__main__":
