@@ -885,6 +885,10 @@ _IRREVERSIBLE = {
                     "cannot switch it back on by voice."),
     "enter":       ("Press Enter in the active window",
                     "The focused application may submit a form, send a message, or confirm a transaction."),
+    "close_window": ("Close the active application window",
+                     "The window may contain unsaved work. JARVIS will close the currently focused window."),
+    "close_tab":    ("Close the active browser tab",
+                     "The tab may contain unsaved form data, edits, or other work that will be lost."),
 }
 
 # Kept so anything still importing the old name keeps working.
@@ -1119,6 +1123,14 @@ def computer_settings(
             return outcome.failed("computer_settings",
                                   "no key was given to press", wanted=action)
         times = max(1, min(20, _number(params.get("times")) or 1))
+        if key.casefold() in ("delete", "backspace"):
+            return confirm.request(
+                key=f"computer-settings:press-{key.casefold()}",
+                title=f"Press {key} in the active window",
+                detail="This may remove selected text or data from the focused application.",
+                run=lambda k=key, n=times: ([press_key(k) for _ in range(n)],
+                                            f"Pressed {k} {n} time(s).")[1],
+            )
         if key.casefold() in ("enter", "return"):
             return confirm.request(
                 key="computer-settings:press-enter",
