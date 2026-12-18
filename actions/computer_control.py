@@ -576,6 +576,7 @@ def _needs_hotkey_confirmation(keys) -> bool:
         {"ctrl", "enter"},
         {"ctrl", "shift", "enter"},
         {"win", "r"},
+        {"ctrl", "alt", "t"},
     )
     return (
         "delete" in normalized
