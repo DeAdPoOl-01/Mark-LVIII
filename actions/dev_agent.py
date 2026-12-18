@@ -223,10 +223,10 @@ def _write_file(
     project_dir: Path,
     already_written: dict[str, str],
 ) -> str:
-    model = _get_model(MODEL_WRITER)
-
     file_path = str(file_info.get("path") or "")
     safe_path = _project_file_path(project_dir, file_path)
+    model = _get_model(MODEL_WRITER)
+
     file_desc = file_info.get("description", "")
     file_imports = file_info.get("imports", [])
 
