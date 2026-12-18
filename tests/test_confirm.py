@@ -1,6 +1,7 @@
 """Regression tests for the UI-issued confirmation gate."""
 
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ class ConfirmationGateTests(unittest.TestCase):
     def setUp(self):
         with confirm._lock:
             confirm._pending = None
-        confirm.bind(lambda title, detail: None, lambda: None)
+        confirm.bind(lambda title, detail, request_id: None, lambda: None)
 
     def tearDown(self):
         with confirm._lock:
@@ -33,7 +34,7 @@ class ConfirmationGateTests(unittest.TestCase):
         self.assertIn("Another confirmation is already waiting", second)
         self.assertEqual(confirm.pending_title(), "Delete a file")
 
-        confirm.resolve(False)
+        confirm.resolve(False, confirm._pending.request_id)
         self.assertEqual(ran, [])
 
     def test_accepted_request_runs_once_and_reports_result(self):
@@ -45,7 +46,8 @@ class ConfirmationGateTests(unittest.TestCase):
             lambda: "restart queued",
             report=lambda result: (reports.append(result), completed.set()),
         )
-        confirm.resolve(True)
+        request_id = confirm._pending.request_id
+        confirm.resolve(True, request_id)
 
         self.assertTrue(completed.wait(2), "confirmation worker did not report")
         self.assertEqual(reports, ["restart queued"])
@@ -60,7 +62,7 @@ class ConfirmationGateTests(unittest.TestCase):
                 lambda: "deleted",
             )
             request_id = confirm._pending.request_id
-            confirm.resolve(False)
+            confirm.resolve(False, request_id)
 
         events = [call.args[0] for call in audit.call_args_list]
         self.assertEqual(events, [
@@ -75,6 +77,22 @@ class ConfirmationGateTests(unittest.TestCase):
             "Sensitive message or file content",
             repr(audit.call_args_list),
         )
+
+    def test_stale_confirmation_response_cannot_resolve_new_request(self):
+        ran = []
+        confirm.request("first", "First action", "First details", lambda: ran.append("first"))
+        stale_id = confirm._pending.request_id
+        with confirm._lock:
+            confirm._pending.at = time.monotonic() - confirm.TIMEOUT_SECONDS - 1
+
+        confirm.request("second", "Second action", "Second details", lambda: ran.append("second"))
+        current_id = confirm._pending.request_id
+        confirm.resolve(True, stale_id)
+
+        self.assertEqual(confirm.pending_title(), "Second action")
+        self.assertEqual(ran, [])
+        confirm.resolve(False, current_id)
+        self.assertEqual(ran, [])
 
     def test_withdraw_consumes_and_audits_the_pending_request(self):
         with patch.object(confirm.security_audit, "record") as audit:
