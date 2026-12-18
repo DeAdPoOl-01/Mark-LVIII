@@ -43,6 +43,33 @@ class CodeHelperPathSecurityTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 code_helper._safe_user_output_path(link / "generated.py")
 
+    def test_explain_local_file_requires_ai_sharing_confirmation(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
+            source = Path(tmp) / "module.py"
+            source.write_text("print('private project code')", encoding="utf-8")
+            with (
+                patch.object(code_helper.confirm, "request", return_value="pending") as gate,
+                patch.object(code_helper, "_explain_action") as explain,
+            ):
+                result = code_helper.code_helper({
+                    "action": "explain",
+                    "file_path": str(source),
+                })
+            self.assertEqual(result, "pending")
+            gate.assert_called_once()
+            self.assertIn("configured AI provider", gate.call_args.kwargs["detail"])
+            explain.assert_not_called()
+
+    def test_explain_rejects_source_outside_user_profile(self):
+        outside = Path(Path.home().anchor) / "jarvis-external-source.py"
+        with patch.object(code_helper, "_explain_action") as explain:
+            result = code_helper.code_helper({
+                "action": "explain",
+                "file_path": str(outside),
+            })
+        self.assertIn("inside your user profile", result)
+        explain.assert_not_called()
+
     def test_screen_debug_requires_confirmation_before_cloud_sharing(self):
         with (
             patch.object(code_helper.confirm, "request", return_value="pending") as gate,
