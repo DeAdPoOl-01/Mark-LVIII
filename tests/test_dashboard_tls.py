@@ -9,6 +9,7 @@ from unittest.mock import patch
 from dashboard.server import (
     DashboardServer,
     _tls_pair_available,
+    _ensure_certs,
     _COMPROMISED_TLS_CERT_FINGERPRINTS,
     _websocket_token_from_header,
     MAX_COMMAND_CHARS,
@@ -102,7 +103,7 @@ class DashboardTlsTests(unittest.TestCase):
                 ),
                 patch.object(rsa, "generate_private_key", return_value=replacement_key),
             ):
-                self.assertTrue(__import__("dashboard.server", fromlist=["_ensure_certs"])._ensure_certs())
+                self.assertTrue(_ensure_certs())
 
             replacement_cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
             replacement_private = serialization.load_pem_private_key(
