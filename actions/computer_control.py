@@ -624,6 +624,10 @@ def _needs_hotkey_confirmation(keys) -> bool:
         {"shift", "delete"},
         {"ctrl", "enter"},
         {"ctrl", "shift", "enter"},
+        {"ctrl", "s"},
+        {"ctrl", "shift", "s"},
+        {"ctrl", "v"},
+        {"shift", "insert"},
         {"win", "r"},
         {"ctrl", "alt", "t"},
     )
