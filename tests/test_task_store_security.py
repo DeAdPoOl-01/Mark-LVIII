@@ -81,6 +81,19 @@ class TaskStoreSecurityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store._turns_path("task-1", "../../outside")
 
+    def test_store_rejects_symlinked_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            real = base / "real-tasks"
+            real.mkdir()
+            link = base / "tasks"
+            try:
+                link.symlink_to(real, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this runner")
+            with self.assertRaises(ValueError):
+                TaskStore(link)
+
     def test_workdir_rejects_symlinked_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "tasks"
