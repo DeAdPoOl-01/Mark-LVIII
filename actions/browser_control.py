@@ -104,7 +104,7 @@ def _normalize_url(url: str) -> str:
             host = ""
         if "." not in host and host != "localhost" and not host:
             raise ValueError("The web address must include a valid host.")
-        if "." not in host and host != "localhost" and not host.startswith("["):
+        if "." not in host and host != "localhost" and ":" not in host:
             url = url + ".com"
         url = "https://" + url
 
