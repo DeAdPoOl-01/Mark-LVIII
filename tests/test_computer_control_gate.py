@@ -3,6 +3,7 @@
 import contextlib
 import io
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from actions import computer_control as control
@@ -51,6 +52,30 @@ class ComputerControlGateTests(unittest.TestCase):
         self.assertTrue(control._needs_ui_confirmation("OK"))
         self.assertTrue(control._needs_ui_confirmation("Да"))
         self.assertFalse(control._needs_ui_confirmation("Settings"))
+
+    def test_active_input_safety_detects_focused_secret_fields(self):
+        view = SimpleNamespace(
+            degraded=False,
+            elements=[SimpleNamespace(focused=True, protected=True)],
+        )
+        with patch("core.screenview.look", return_value=view):
+            self.assertEqual(control._active_input_safety(), "protected")
+
+    def test_active_input_safety_fails_closed_if_secret_field_focus_is_unknown(self):
+        view = SimpleNamespace(
+            degraded=False,
+            elements=[SimpleNamespace(focused=False, protected=True)],
+        )
+        with patch("core.screenview.look", return_value=view):
+            self.assertEqual(control._active_input_safety(), "protected")
+
+    def test_active_input_safety_accepts_a_verified_non_secret_focus(self):
+        view = SimpleNamespace(
+            degraded=False,
+            elements=[SimpleNamespace(focused=True, protected=False)],
+        )
+        with patch("core.screenview.look", return_value=view):
+            self.assertEqual(control._active_input_safety(), "safe")
 
     def test_text_confirmation_detects_messaging_browser_and_terminal_windows(self):
         self.assertTrue(control._needs_text_confirmation("Telegram", "Hello"))
