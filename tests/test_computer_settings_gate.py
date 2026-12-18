@@ -38,6 +38,27 @@ class ComputerSettingsConfirmationTests(unittest.TestCase):
         gate.assert_called_once()
         press_key.assert_not_called()
 
+    def test_enter_action_alias_waits_for_confirmation(self):
+        with (
+            patch.object(settings, "_PYAUTOGUI", True),
+            patch.object(settings.confirm, "request", return_value="pending") as gate,
+            patch.object(settings, "press_enter") as press_enter,
+        ):
+            result = settings.computer_settings({"action": "enter"})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        press_enter.assert_not_called()
+
+    def test_enter_action_preserves_repeat_count_after_confirmation(self):
+        with (
+            patch.object(settings, "_PYAUTOGUI", True),
+            patch.object(settings.confirm, "request", side_effect=lambda **kw: kw["run"]()),
+            patch.object(settings, "press_enter") as press_enter,
+        ):
+            result = settings.computer_settings({"action": "enter", "times": 3})
+        self.assertEqual(result, "enter done.")
+        self.assertEqual(press_enter.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
