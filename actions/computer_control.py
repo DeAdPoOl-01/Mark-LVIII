@@ -516,7 +516,10 @@ def _screen_find(description: str) -> tuple[int, int] | None:
 
 _RISKY_UI_INTENT = re.compile(
     r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|"
-    r"transfer|checkout|order|subscribe|cancel subscription)\b",
+    r"transfer|checkout|order|subscribe|cancel subscription)\b|"
+    r"отправ|послать|удал|стереть|купить|покуп|оплат|плат[её]ж|заказ|"
+    r"оформ|подпис|публиков|опубликов|подтверд|перевод|отмен|"
+    r"yubor|jo['’]nat|o['’]chir|sotib|to['’]lov|buyurtma|tasdiq|obuna|bekor",
     re.IGNORECASE,
 )
 
@@ -602,14 +605,20 @@ def computer_control(
                 clear_first=params.get("clear_first", True),
             )
 
-        if action in ("click", "left_click"):
-            return _click(params.get("x"), params.get("y"), "left", 1)
-
-        if action == "double_click":
-            return _click(params.get("x"), params.get("y"), "left", 2)
-
-        if action == "right_click":
-            return _click(params.get("x"), params.get("y"), "right", 1)
+        if action in ("click", "left_click", "double_click", "right_click"):
+            button = "right" if action == "right_click" else "left"
+            clicks = 2 if action == "double_click" else 1
+            x, y = params.get("x"), params.get("y")
+            return confirm.request(
+                key="computer-control:coordinate-click",
+                title="Click at screen coordinates",
+                detail=(
+                    f"Target coordinates: ({x}, {y}). A coordinate-only click has no "
+                    "reliable label or context, so JARVIS cannot determine whether it "
+                    "will activate a destructive or external action."
+                ),
+                run=lambda: _click(x, y, button, clicks),
+            )
 
         if action == "move":
             return _move(int(params.get("x", 0)), int(params.get("y", 0)))
