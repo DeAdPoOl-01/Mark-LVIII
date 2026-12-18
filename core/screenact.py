@@ -295,8 +295,39 @@ def _resolve(target: Target, action: str, *, for_typing: bool = False
     screenshot or a round trip.
     """
     if isinstance(target, Point):
-        # A bare point has already skipped every check an element allows, which
-        # is precisely why its origin is recorded and surfaced.
+        # Coordinate typing must still respect the accessibility layer's
+        # protected-field signal. If the tree is degraded, we cannot prove the
+        # target is not a password/payment/identity field, so fail closed.
+        if for_typing:
+            try:
+                from core import screenview
+                view = screenview.look()
+                if view.degraded:
+                    return None, _fail(
+                        action,
+                        "the accessibility view is degraded, so this coordinate cannot be verified as a non-secret field",
+                        origin=target.origin, point=(target.x, target.y),
+                    )
+                for element in view.elements:
+                    if (
+                        element.protected
+                        and element.left <= target.x <= element.left + element.width
+                        and element.top <= target.y <= element.top + element.height
+                    ):
+                        return None, _fail(
+                            action,
+                            "that is a password or other secret field; the user has to type in it themselves",
+                            target=element.label, origin=target.origin,
+                            point=(target.x, target.y),
+                        )
+            except Exception:
+                return None, _fail(
+                    action,
+                    "the focused field could not be checked for protected input",
+                    origin=target.origin, point=(target.x, target.y),
+                )
+        # A bare point has already skipped every other check an element allows,
+        # which is precisely why its origin is recorded and surfaced.
         if not _on_screen(target.x, target.y):
             return None, _fail(action, "that point is off the screen",
                                origin=target.origin, point=(target.x, target.y))
