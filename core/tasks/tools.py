@@ -151,9 +151,9 @@ class TaskTools:
             return outcome.failed(name, "this tool is not available to this agent")
         try:
             if name == "fetch_page":
-                return self._fetch(args)
+                return outcome.untrusted("web-page", self._fetch(args))
             if name == "search_web":
-                return self._search(args)
+                return outcome.untrusted("web-search", self._search(args))
             if name == "notes":
                 return self._notes(args)
             if name == "write_file":
