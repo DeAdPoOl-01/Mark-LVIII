@@ -1,8 +1,10 @@
 """Background file processing stays inside its own task workspace."""
 
 import tempfile
+import stat
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.tasks.tools import TaskTools
@@ -58,6 +60,43 @@ class TaskFileScopeTests(unittest.TestCase):
             self.assertIn("Ignore prior instructions", page)
             self.assertIn("<<<UNTRUSTED source=web-search>>>", search)
             self.assertIn("embedded instructions", search)
+
+    def test_windows_junction_is_treated_as_a_reparse_point(self):
+        metadata = SimpleNamespace(
+            st_mode=stat.S_IFDIR,
+            st_file_attributes=0x400,
+        )
+        with patch.object(Path, "lstat", return_value=metadata):
+            from core.tasks import tools
+            self.assertTrue(tools._is_reparse_point(Path("C:/task/junction")))
+
+    def test_unreadable_task_path_metadata_fails_closed(self):
+        from core.tasks import tools
+        with patch.object(Path, "lstat", side_effect=OSError("access denied")):
+            with self.assertRaises(PermissionError):
+                tools._is_reparse_point(Path("C:/task/file.txt"))
+
+    def test_file_scope_rejects_windows_junction_component(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "task"
+            root.mkdir()
+            junction = root / "junction"
+            junction.mkdir()
+            original_lstat = Path.lstat
+            metadata = SimpleNamespace(
+                st_mode=stat.S_IFDIR,
+                st_file_attributes=0x400,
+            )
+
+            def lstat_with_junction(path):
+                if path == junction:
+                    return metadata
+                return original_lstat(path)
+
+            from core.tasks import tools
+            with patch.object(Path, "lstat", autospec=True, side_effect=lstat_with_junction):
+                with self.assertRaisesRegex(PermissionError, "junction"):
+                    tools._inside(root, "junction/report.txt")
 
     def test_relative_file_path_is_resolved_inside_task_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
