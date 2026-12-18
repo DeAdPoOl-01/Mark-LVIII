@@ -221,8 +221,10 @@ Code:"""
 
     response = model.generate_content(prompt)
     code     = _clean_code(response.text)
-    path     = _resolve_save_path(output_path, lang)
-    _save_file(path, code)
+    path = _resolve_save_path(output_path, lang)
+    status = _save_file(path, code)
+    if not status.startswith("Saved to:"):
+        raise PermissionError(status)
     return code, path
 
 
@@ -305,6 +307,10 @@ def _build(description, language, output_path, args, timeout, speak=None, player
         if player:
             player.write_log(f"[Code] Attempt {attempt}...")
 
+        try:
+            path = _safe_user_output_path(path)
+        except (OSError, ValueError) as exc:
+            return f"Build stopped: generated file path is no longer safe ({exc})."
         last_output = _run_file(path, args, timeout)
 
         if not _has_error(last_output):
@@ -322,7 +328,9 @@ def _build(description, language, output_path, args, timeout, speak=None, player
 
         try:
             code = _fix_code(code, last_output, description)
-            _save_file(path, code)
+            save_status = _save_file(path, code)
+            if not save_status.startswith("Saved to:"):
+                return f"Could not safely save the corrected code: {save_status}"
         except Exception as e:
             msg = f"Could not fix code on attempt {attempt}: {e}"
             if speak: speak(msg)
@@ -548,10 +556,13 @@ Be specific and actionable. If you see an error message, quote it exactly."""
             code_match = re.search(r"```[a-zA-Z]*\n(.*?)```", analysis, re.DOTALL)
             if code_match:
                 fixed_code = code_match.group(1).strip()
-                save_path  = Path(file_path)
-                _save_file(save_path, fixed_code)
-                analysis += f"\n\n✅ Fixed code has been saved to: {file_path}"
-                print(f"[Code] ✅ Fixed code saved: {file_path}")
+                save_path = Path(file_path)
+                save_status = _save_file(save_path, fixed_code)
+                if save_status.startswith("Saved to:"):
+                    analysis += f"\n\n✅ Fixed code has been saved to: {file_path}"
+                    print(f"[Code] ✅ Fixed code saved: {file_path}")
+                else:
+                    analysis += f"\n\nThe proposed fix was not saved safely: {save_status}"
 
         return analysis
 
