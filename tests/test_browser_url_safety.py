@@ -1,5 +1,6 @@
 """Browser navigation accepts only ordinary web URLs."""
 
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -71,6 +72,80 @@ class BrowserUrlSafetyTests(unittest.TestCase):
         self.assertEqual(result, "pending")
         gate.assert_called_once()
         self.assertIn("192.168.1.1", gate.call_args.kwargs["detail"])
+
+    def test_browser_screenshot_paths_are_confined_and_unique(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
+            home = Path(tmp)
+            with patch.object(Path, "home", return_value=home):
+                relative = browser_control._safe_browser_screenshot_path("captures/test.png")
+                default_a = browser_control._safe_browser_screenshot_path()
+                default_b = browser_control._safe_browser_screenshot_path()
+            self.assertEqual(relative, (home / "Desktop" / "captures" / "test.png").resolve())
+            self.assertNotEqual(default_a, default_b)
+            self.assertTrue(default_a.is_relative_to(home.resolve()))
+            self.assertTrue(default_b.is_relative_to(home.resolve()))
+
+    def test_browser_screenshot_path_rejects_outside_profile_and_symlinks(self):
+        outside = Path(Path.home().anchor) / "jarvis-browser-shot.png"
+        with self.assertRaises(PermissionError):
+            browser_control._safe_browser_screenshot_path(str(outside))
+        with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
+            root = Path(tmp)
+            victim = root / "victim.png"
+            victim.write_bytes(b"keep")
+            link = root / "link.png"
+            try:
+                link.symlink_to(victim)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this runner")
+            with self.assertRaises(PermissionError):
+                browser_control._safe_browser_screenshot_path(str(link))
+
+    def test_existing_browser_screenshot_requires_overwrite_confirmation(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
+            home = Path(tmp)
+            desktop = home / "Desktop"
+            desktop.mkdir()
+            target = desktop / "capture.png"
+            target.write_bytes(b"existing")
+            session = SimpleNamespace(run=lambda operation: operation)
+            with (
+                patch.object(Path, "home", return_value=home),
+                patch.object(browser_control._registry, "get", return_value=session),
+                patch.object(browser_control._registry, "pop_native_url", return_value=None),
+                patch.object(session, "screenshot", return_value="saved") as save,
+                patch.object(browser_control.confirm, "request", return_value="pending") as gate,
+            ):
+                result = browser_control.browser_control({
+                    "action": "screenshot",
+                    "path": str(target),
+                })
+                self.assertEqual(result, "pending")
+                gate.assert_called_once()
+                save.assert_not_called()
+                self.assertEqual(gate.call_args.kwargs["run"](), "saved")
+                save.assert_called_once_with(str(target), overwrite=True)
+
+    def test_browser_press_gates_submit_paste_and_destructive_shortcuts(self):
+        for key in ("Enter", "Control+W", "Control+Shift+Delete", "Control+V", "Alt+F4"):
+            with self.subTest(key=key):
+                self.assertTrue(browser_control._needs_browser_key_confirmation(key))
+        self.assertFalse(browser_control._needs_browser_key_confirmation("Tab"))
+
+    def test_browser_close_tab_requires_confirmation(self):
+        session = SimpleNamespace(
+            run=lambda operation: operation,
+            close_tab=lambda: "closed",
+        )
+        with (
+            patch.object(browser_control._registry, "get", return_value=session),
+            patch.object(browser_control._registry, "pop_native_url", return_value=None),
+            patch.object(browser_control.confirm, "request", return_value="pending") as gate,
+        ):
+            result = browser_control.browser_control({"action": "close_tab"})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn("unsaved form data", gate.call_args.kwargs["detail"])
 
     def test_risky_browser_intent_detection_supports_russian_and_uzbek(self):
         self.assertTrue(browser_control._needs_browser_confirmation("Оплатить заказ"))
