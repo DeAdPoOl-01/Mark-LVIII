@@ -68,13 +68,20 @@ def _resolve_save_path(output_path: str, language: str) -> Path:
 def _read_file(file_path: str) -> tuple[str, str]:
     if not file_path:
         return "", "No file path provided."
-    p = Path(file_path)
-    if not p.exists():
-        return "", f"File not found: {file_path}"
+    p = Path(file_path).expanduser()
+    if not p.exists() or not p.is_file():
+        return "", f"File not found or not a regular file: {file_path}"
     try:
-        return p.read_text(encoding="utf-8"), ""
+        resolved = p.resolve()
+        if not resolved.is_relative_to(Path.home().resolve()):
+            return "", "Read blocked: code files must be inside your user profile."
+        from core.code_checks import Protection
+        reason = Protection(resolved.parent).reason(resolved.name)
+        if reason:
+            return "", f"Read blocked: this file is protected ({reason})."
+        return resolved.read_text(encoding="utf-8"), ""
     except Exception as e:
-        return "", f"Could not read file: {e}"
+        return "", f"Could not safely read file: {e}"
 
 
 def _save_file(path: Path, content: str) -> str:
