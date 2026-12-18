@@ -9,7 +9,7 @@
 - Dashboard command length, audio-frame size and pending-command queue are bounded.
 - Both manual PIN login and QR auto-login apply per-client-address throttling: six failed attempts within five minutes trigger a five-minute lockout.
 - File processing is bound to the file selected in the desktop UI. The model cannot redirect the processor to an arbitrary local path; its path argument is overwritten by the UI selection.
-- File-controller reads, code-helper reads and file processing block credential material, including `.env`, API-key/token files, SSH/GPG/AWS/Azure/Kubernetes/Docker credential stores, and common package-manager auth files. These checks fail closed if the protection rules cannot be loaded.
+- File-controller reads, code-helper reads and file processing block credential material, including `.env`, API-key/token files, SSH/GPG/AWS/Azure/Kubernetes/Docker/Git credential stores, browser cookie/login databases, and common package-manager auth files. These checks fail closed if the protection rules cannot be loaded.
 - A read-only diagnostics tool reports OS/build, Python, optional dependencies, audio/browser readiness and TLS-pair validity without revealing secret values.
 - System snapshots include CPU/RAM/swap, disk capacity, network counters, battery state and the top memory-consuming processes.
 - Process inspection is read-only; termination requires confirmation, rechecks PID/name/start time immediately before execution, and blocks critical Windows processes.
