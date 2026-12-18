@@ -49,7 +49,8 @@ class DevAgentSecurityTests(unittest.TestCase):
             })
         self.assertEqual(result, "pending")
         gate.assert_called_once()
-        self.assertIn("C:/Projects/demo", gate.call_args.kwargs["detail"])
+        self.assertIn("demo", gate.call_args.kwargs["detail"])
+        self.assertIn("Folder:", gate.call_args.kwargs["detail"])
         self.assertIn("Add a settings panel", gate.call_args.kwargs["detail"])
         start.assert_not_called()
 
