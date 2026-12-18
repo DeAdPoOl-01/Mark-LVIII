@@ -6,9 +6,28 @@ from pathlib import Path
 from unittest.mock import patch
 
 from actions import file_controller, file_processor
+from core.sensitive_files import sensitive_file_reason
 
 
 class SensitiveFileReadTests(unittest.TestCase):
+    def test_blocks_common_credential_store_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ssh_key = root / ".ssh" / "known_hosts"
+            aws_credentials = root / ".aws" / "credentials"
+            ssh_key.parent.mkdir()
+            aws_credentials.parent.mkdir()
+            ssh_key.write_text("host-key", encoding="utf-8")
+            aws_credentials.write_text("[default]\naws_access_key_id=hidden", encoding="utf-8")
+            self.assertIn("credential store", sensitive_file_reason(ssh_key))
+            self.assertIn("credential store", sensitive_file_reason(aws_credentials))
+
+    def test_allows_ordinary_source_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "main.py"
+            source.write_text("print('hello')", encoding="utf-8")
+            self.assertEqual(sensitive_file_reason(source), "")
+
     def test_file_controller_refuses_to_read_api_key_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
