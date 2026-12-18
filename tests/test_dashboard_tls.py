@@ -1,6 +1,7 @@
 """Regression tests for fail-closed remote dashboard security."""
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -18,6 +19,9 @@ from dashboard.server import (
     _open_upload_target,
     _safe_upload_name,
     _LOGIN_MAX_TRIES,
+    _TOKEN_TTL_SECONDS,
+    MAX_ACTIVE_SESSIONS,
+    MAX_PAIRED_DEVICES,
 )
 
 
@@ -128,6 +132,48 @@ class DashboardTlsTests(unittest.TestCase):
                 self.skipTest("Directory symlink creation is unavailable on this runner")
             with self.assertRaises(PermissionError):
                 _open_upload_target(link, "payload.txt")
+
+    def test_auth_state_pruning_removes_expired_sessions_and_unused_keys(self):
+        now = time.time()
+        server = DashboardServer.__new__(DashboardServer)
+        server._tokens = {
+            "expired": now - _TOKEN_TTL_SECONDS - 1,
+            "live": now,
+        }
+        server._token_keys = {
+            "expired": "expired-key",
+            "live": "live-key",
+        }
+        server._device_sessions = {
+            "old-device": {
+                "session_key": "expired-device-key",
+                "issued_at": now - _DEVICE_TOKEN_TTL_SECONDS - 1,
+            },
+            "active-device": {
+                "session_key": "device-key",
+                "issued_at": now,
+            },
+        }
+        server._pending_keys = {"expired-pin": now - 1, "live-pin": now + 60}
+        server._aes_cache = {
+            "expired-key": b"old",
+            "live-key": b"live",
+            "expired-device-key": b"old-device",
+            "device-key": b"device",
+            "orphan-key": b"orphan",
+        }
+
+        server._prune_auth_state()
+
+        self.assertEqual(set(server._tokens), {"live"})
+        self.assertEqual(set(server._token_keys), {"live"})
+        self.assertEqual(set(server._device_sessions), {"active-device"})
+        self.assertEqual(set(server._pending_keys), {"live-pin"})
+        self.assertEqual(set(server._aes_cache), {"live-key", "device-key"})
+
+    def test_dashboard_auth_state_has_explicit_capacity_limits(self):
+        self.assertEqual(MAX_ACTIVE_SESSIONS, 32)
+        self.assertEqual(MAX_PAIRED_DEVICES, 20)
 
     def test_remote_input_limits_are_bounded(self):
         self.assertEqual(MAX_COMMAND_CHARS, 4000)
