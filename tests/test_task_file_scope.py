@@ -77,6 +77,48 @@ class TaskFileScopeTests(unittest.TestCase):
             self.assertIn("outside this task's folder", result)
             action.assert_not_called()
 
+    def test_task_write_root_symlink_cannot_redirect_outside_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "task"
+            outside = base / "outside"
+            root.mkdir()
+            outside.mkdir()
+            link = root / "files"
+            try:
+                link.symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this runner")
+            task = TaskTools(root, ["write_file"], log=lambda *_: None)
+            result = task.execute("write_file", {
+                "path": "escape.txt",
+                "content": "must not be written",
+            })
+            self.assertIn("symbolic link", result.lower())
+            self.assertFalse((outside / "escape.txt").exists())
+
+    def test_task_file_processor_rejects_symlinked_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "task"
+            inputs = root / "inputs"
+            inputs.mkdir(parents=True)
+            outside = base / "private.txt"
+            outside.write_text("private", encoding="utf-8")
+            link = inputs / "report.txt"
+            try:
+                link.symlink_to(outside)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this runner")
+            task = self._task(root)
+            with patch.object(task, "_action") as action:
+                result = task.execute("file_processor", {
+                    "file_path": "inputs/report.txt",
+                    "action": "summarize",
+                })
+            self.assertIn("symbolic link", result.lower())
+            action.assert_not_called()
+
     def test_background_archive_extraction_destination_is_confined(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
