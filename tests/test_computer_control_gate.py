@@ -47,6 +47,8 @@ class ComputerControlGateTests(unittest.TestCase):
     def test_risky_ui_intent_detection_supports_russian_and_uzbek(self):
         self.assertTrue(control._needs_ui_confirmation("Отправить сообщение"))
         self.assertTrue(control._needs_ui_confirmation("To'lovni tasdiqlash"))
+        self.assertTrue(control._needs_ui_confirmation("кнопка"))
+        self.assertFalse(control._needs_ui_confirmation("Settings"))
 
     def test_typed_text_is_not_written_to_terminal_logs_or_result(self):
         secret = "private text that should not appear in logs"
