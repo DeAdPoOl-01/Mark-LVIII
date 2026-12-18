@@ -115,7 +115,7 @@ def weather_action(parameters: dict, player=None, session_memory=None) -> str:
             session_memory.set_last_search(query=f"weather {city} {when}".strip(), response=text)
         except Exception:
             pass
-    return text
+    return outcome.untrusted("weather-data", text)
 
 
 def _log(message: str, player=None) -> None:
