@@ -52,6 +52,63 @@ class ComputerControlGateTests(unittest.TestCase):
         self.assertTrue(control._needs_ui_confirmation("Да"))
         self.assertFalse(control._needs_ui_confirmation("Settings"))
 
+    def test_text_confirmation_detects_messaging_browser_and_terminal_windows(self):
+        self.assertTrue(control._needs_text_confirmation("Telegram", "Hello"))
+        self.assertTrue(control._needs_text_confirmation("Windows Terminal", "echo hello"))
+        self.assertTrue(control._needs_text_confirmation("Google Chrome", "search query"))
+        self.assertTrue(control._needs_text_confirmation("", "line one\nline two"))
+        self.assertFalse(control._needs_text_confirmation("Notepad", "ordinary text"))
+
+    def test_typing_in_messaging_window_requires_confirmation(self):
+        message = "Please send this exact message"
+        with (
+            patch.object(control, "_active_window_title", return_value="Telegram — Alex"),
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+            patch.object(control, "_type") as type_text,
+        ):
+            result = control.computer_control({"action": "type", "text": message})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn("Telegram", gate.call_args.kwargs["detail"])
+        self.assertIn(message, gate.call_args.kwargs["detail"])
+        type_text.assert_not_called()
+
+    def test_paste_in_terminal_requires_confirmation(self):
+        command = "Remove-Item important.txt"
+        with (
+            patch.object(control, "_active_window_title", return_value="Windows PowerShell"),
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+            patch.object(control, "_clipboard_paste") as paste,
+        ):
+            result = control.computer_control({"action": "paste", "text": command})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn(command, gate.call_args.kwargs["detail"])
+        paste.assert_not_called()
+
+    def test_destructive_hotkeys_and_delete_require_confirmation(self):
+        for keys in ("alt+f4", "ctrl+w", "shift+delete", "ctrl+enter", "enter"):
+            with self.subTest(keys=keys):
+                self.assertTrue(control._needs_hotkey_confirmation(keys.split("+")))
+        with (
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+            patch.object(control, "_hotkey") as hotkey,
+        ):
+            result = control.computer_control({"action": "hotkey", "keys": "alt+f4"})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        hotkey.assert_not_called()
+
+    def test_delete_key_requires_confirmation(self):
+        with (
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+            patch.object(control, "_press") as press,
+        ):
+            result = control.computer_control({"action": "press", "key": "delete"})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        press.assert_not_called()
+
     def test_typed_text_is_not_written_to_terminal_logs_or_result(self):
         secret = "private text that should not appear in logs"
         output = io.StringIO()
