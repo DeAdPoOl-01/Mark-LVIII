@@ -192,14 +192,19 @@ def resolve(accepted: bool, request_id: str) -> None:
     global _pending
 
     with _lock:
-        if _pending is None or not request_id or _pending.request_id != request_id:
-            security_audit.record(
-                "confirmation_stale_response",
-                request_id=request_id or "missing",
-                category="unknown",
-            )
-            return
-        p, _pending = _pending, None
+        stale = _pending is None or not request_id or _pending.request_id != request_id
+        if stale:
+            p = None
+        else:
+            p, _pending = _pending, None
+
+    if stale:
+        security_audit.record(
+            "confirmation_stale_response",
+            request_id=request_id or "missing",
+            category="unknown",
+        )
+        return
 
     if _hide_cb:
         try:
