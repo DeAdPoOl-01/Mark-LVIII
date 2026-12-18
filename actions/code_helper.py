@@ -219,7 +219,8 @@ def _detect_intent(description: str, file_path: str, code: str) -> str:
     return "write"
 
 def _write(description: str, language: str, output_path: str, player=None) -> tuple[str, Path]:
-    lang  = language or "python"
+    lang = language or "python"
+    path = _resolve_save_path(output_path, lang)
     model = _get_gemini()
 
     prompt = f"""You are an expert {lang} developer.
@@ -237,7 +238,6 @@ Code:"""
 
     response = model.generate_content(prompt)
     code     = _clean_code(response.text)
-    path = _resolve_save_path(output_path, lang)
     status = _save_file(path, code)
     if not status.startswith("Saved to:"):
         raise PermissionError(status)
