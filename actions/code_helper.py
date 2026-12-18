@@ -48,6 +48,29 @@ def _clean_code(text: str) -> str:
     return text.strip()
 
 
+def _safe_user_output_path(path: Path) -> Path:
+    """Keep generated or edited code under the user profile and off symlinks."""
+    home_lex = Path.home().expanduser().absolute()
+    candidate = Path(path).expanduser()
+    if not candidate.is_absolute():
+        candidate = DESKTOP / candidate
+    candidate = candidate.absolute()
+    try:
+        relative = candidate.relative_to(home_lex)
+    except ValueError as exc:
+        raise PermissionError("code output must stay inside your user profile") from exc
+
+    cursor = home_lex
+    for part in relative.parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            raise PermissionError("code output cannot traverse symbolic links")
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(Path.home().resolve()):
+        raise PermissionError("code output must stay inside your user profile")
+    return resolved
+
+
 def _resolve_save_path(output_path: str, language: str) -> Path:
     ext_map = {
         "python": ".py", "py": ".py",
@@ -59,10 +82,15 @@ def _resolve_save_path(output_path: str, language: str) -> Path:
         "sql": ".sql", "json": ".json", "rust": ".rs", "go": ".go",
     }
     if output_path:
-        p = Path(output_path)
-        return p if p.is_absolute() else DESKTOP / p
-    ext = ext_map.get((language or "python").lower(), ".py")
-    return DESKTOP / f"jarvis_code{ext}"
+        candidate = Path(output_path).expanduser()
+        if not candidate.is_absolute():
+            candidate = DESKTOP / candidate
+    else:
+        ext = ext_map.get((language or "python").lower(), ".py")
+        candidate = DESKTOP / f"jarvis_code{ext}"
+    return _safe_user_output_path(candidate)
+
+
 
 
 def _read_file(file_path: str) -> tuple[str, str]:
@@ -86,6 +114,7 @@ def _read_file(file_path: str) -> tuple[str, str]:
 
 def _save_file(path: Path, content: str) -> str:
     try:
+        path = _safe_user_output_path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         return f"Saved to: {path}"
