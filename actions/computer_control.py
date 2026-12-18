@@ -596,9 +596,24 @@ def _active_input_safety() -> str:
             return "unknown"
         if not focused:
             return "unknown"
+        text_roles = {
+            screenview.ROLE_EDIT, screenview.ROLE_COMBOBOX, screenview.ROLE_TEXT
+        }
+        if not any(element.role in text_roles for element in focused):
+            return "unknown"
         return "safe"
     except Exception:
         return "unknown"
+
+
+def _clear_field_if_safe() -> str:
+    state = _active_input_safety()
+    if state != "safe":
+        return outcome.failed(
+            "computer_control",
+            "the focused text field changed or can no longer be verified; nothing was cleared",
+        )
+    return _clear_field()
 
 
 def _needs_text_confirmation(window_title: str, text: str) -> bool:
@@ -828,7 +843,19 @@ def computer_control(
             )
 
         if action == "copy":
-            return outcome.untrusted("clipboard", _clipboard_get())
+            clipboard_text = _clipboard_get()
+            if not clipboard_text:
+                return outcome.untrusted("clipboard", "")
+            return confirm.request(
+                key="computer-control:clipboard-read",
+                title="Share clipboard contents with JARVIS",
+                detail=(
+                    f"The clipboard contains {len(clipboard_text)} characters. "
+                    "Its contents will be passed to the AI assistant and may include "
+                    "passwords, access tokens, private messages or other confidential data."
+                ),
+                run=lambda value=clipboard_text: outcome.untrusted("clipboard", value),
+            )
 
         if action == "paste":
             text = str(params.get("text") or "")
@@ -911,7 +938,26 @@ def computer_control(
             return f"Waited {secs}s"
 
         if action == "clear_field":
-            return _clear_field()
+            state = _active_input_safety()
+            if state == "protected":
+                return outcome.failed(
+                    "computer_control",
+                    "this is a protected password, payment or identity field; the user must clear it manually",
+                )
+            if state != "safe":
+                return outcome.failed(
+                    "computer_control",
+                    "the focused control is not a verified ordinary text field; nothing was cleared",
+                )
+            return confirm.request(
+                key="computer-control:clear-focused-field",
+                title="Clear the focused text field",
+                detail=(
+                    f"Active window: {_active_window_title() or 'unknown'}\n"
+                    "JARVIS will select and remove all text from the currently focused ordinary text field."
+                ),
+                run=_clear_field_if_safe,
+            )
 
         if action == "focus_window":
             return _focus_window(params.get("title", ""))
