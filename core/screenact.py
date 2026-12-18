@@ -482,8 +482,8 @@ def _move_to(point: Point) -> None:
 # Pointer
 # ---------------------------------------------------------------------------
 _RISKY_CLICK_LABELS = re.compile(
-    r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|ok|okay|yes|agree|accept|continue|proceed|allow|authorize|login|sign.?in|log.?in|authenticate|transfer|checkout|order|subscribe|cancel subscription|save|overwrite|replace|install|uninstall|format|erase|wipe|revoke|grant|restart|reboot|shutdown)\b|"
-    r"\b(да|войти)\b|установ|сохран|перезапуст|выключ|формат|разреш|отозва|o['’]rnat|saqla|qayta.?ishga.?tushir|ruxsat|отправ|послать|удал|стереть|купить|покуп|оплат|плат[её]ж|заказ|оформ|подпис|публиков|подтверд|перевод|отмен|авториз|"
+    r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|ok|okay|yes|agree|accept|continue|proceed|allow|authorize|login|sign.?in|log.?in|authenticate|transfer|checkout|order|subscribe|cancel subscription|save|overwrite|replace|install|uninstall|format|erase|wipe|revoke|grant|restart|reboot|shutdown|upload|share|sync|export|import|connect|pair)\b|"
+    r"\b(да|войти)\b|установ|сохран|перезапуст|выключ|формат|разреш|отозва|поделиться|загруз|синхрониз|подключ|экспорт|импорт|ulash|yuklash|sinxron|bog['’]lash|o['’]rnat|saqla|qayta.?ishga.?tushir|ruxsat|отправ|послать|удал|стереть|купить|покуп|оплат|плат[её]ж|заказ|оформ|подпис|публиков|подтверд|перевод|отмен|авториз|"
     r"yubor|jo['’]nat|o['’]chir|sotib|to['’]lov|buyurtma|tasdiq|obuna|bekor|kirish",
     re.IGNORECASE,
 )
