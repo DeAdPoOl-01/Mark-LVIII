@@ -10,6 +10,7 @@ import platform
 import re
 import shutil
 import secrets
+import stat
 import subprocess
 import threading
 import webbrowser
@@ -634,6 +635,19 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
             "no browser on this system could be opened", url=url)
 
 
+def _is_filesystem_reparse_point(path: Path) -> bool:
+    """Detect POSIX symlinks and Windows reparse points (including junctions)."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise PermissionError("browser screenshot path metadata could not be inspected") from exc
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    windows_reparse = bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    return stat.S_ISLNK(metadata.st_mode) or windows_reparse
+
+
 def _safe_browser_screenshot_path(path: str | None = None) -> Path:
     """Confine browser screenshots to the user profile and reject symlinks."""
     home = Path.home().resolve()
@@ -650,7 +664,7 @@ def _safe_browser_screenshot_path(path: str | None = None) -> Path:
 
     cursor = candidate
     while True:
-        if cursor.is_symlink():
+        if _is_filesystem_reparse_point(cursor):
             raise PermissionError("browser screenshot paths cannot traverse symbolic links")
         try:
             if cursor.resolve() == home:
