@@ -1,7 +1,9 @@
 import subprocess
 import sys
 import json
+import os
 import re
+import secrets
 import time
 from pathlib import Path
 
@@ -133,13 +135,30 @@ def _has_error(output: str) -> bool:
 
 
 def _take_screenshot() -> Path | None:
+    """Capture to a fresh file created atomically under the user's Desktop."""
+    desktop = Path.home() / "Desktop"
     try:
+        desktop.mkdir(parents=True, exist_ok=True)
         import pyautogui
-        screenshot_path = Path.home() / "Desktop" / f"jarvis_debug_{int(time.time())}.png"
-        screenshot = pyautogui.screenshot()
-        screenshot.save(str(screenshot_path))
-        print(f"[Code] 📸 Screenshot: {screenshot_path}")
-        return screenshot_path
+        for _ in range(10):
+            path = desktop / f"jarvis_debug_{time.time_ns()}_{secrets.token_hex(4)}.png"
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                fd = os.open(path, flags, 0o600)
+            except FileExistsError:
+                continue
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    pyautogui.screenshot().save(stream, format="PNG")
+                print(f"[Code] 📸 Screenshot: {path}")
+                return path
+            except Exception:
+                try:
+                    path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                raise
+        raise FileExistsError("Could not allocate a unique screenshot filename.")
     except Exception as e:
         print(f"[Code] ⚠️ Screenshot failed: {e}")
         return None
@@ -677,7 +696,16 @@ def code_helper(
         return _optimize_action(file_path, code, language, output_path, player)
 
     elif action == "screen_debug":
-        return _screen_debug_action(description, file_path, player, speak)
+        return confirm.request(
+            key=f"code-helper:screen-debug:{Path(file_path).name if file_path else 'current-screen'}",
+            title="Share a screenshot for AI debugging",
+            detail=(
+                "JARVIS will capture the current screen and send the screenshot, plus any "
+                "selected non-sensitive source file, to the configured AI provider. "
+                "The image may contain private or confidential information."
+            ),
+            run=lambda: _screen_debug_action(description, file_path, player, speak),
+        )
 
     else:
         return f"Unknown action: '{action}'. Use write, edit, explain, run, build, optimize, or screen_debug."
