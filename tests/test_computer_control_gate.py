@@ -34,6 +34,56 @@ class ComputerControlGateTests(unittest.TestCase):
         gate.assert_called_once()
         click.assert_not_called()
 
+    def test_accessible_screen_target_uses_local_tree_without_cloud_confirmation(self):
+        element = SimpleNamespace(center=(100, 200))
+        with (
+            patch.object(control, "_screen_find_local", return_value=element),
+            patch.object(control, "confirm") as confirmation,
+            patch("core.screenact.click", return_value="clicked") as click,
+            patch.object(control, "_screen_find") as cloud_find,
+        ):
+            result = control.computer_control({
+                "action": "screen_click",
+                "description": "Settings",
+            })
+        self.assertEqual(result, "clicked")
+        click.assert_called_once_with(element)
+        confirmation.request.assert_not_called()
+        cloud_find.assert_not_called()
+
+    def test_cloud_screen_find_requires_confirmation_before_screenshot_sharing(self):
+        with (
+            patch.object(control, "_screen_find_local", return_value=None),
+            patch.object(control, "_screen_find", return_value=None) as cloud_find,
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+        ):
+            result = control.computer_control({
+                "action": "screen_find",
+                "description": "small icon in the toolbar",
+            })
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn("send a screenshot", gate.call_args.kwargs["detail"])
+        cloud_find.assert_called_once_with(
+            "small icon in the toolbar", allow_cloud=False
+        )
+
+    def test_cloud_screen_click_requires_one_confirmation_for_share_and_click(self):
+        with (
+            patch.object(control, "_screen_find_local", return_value=None),
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+            patch.object(control, "_screen_click_cloud") as click,
+        ):
+            result = control.computer_control({
+                "action": "screen_click",
+                "description": "the Open button",
+            })
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn("send a screenshot", gate.call_args.kwargs["detail"])
+        self.assertIn("click the identified target", gate.call_args.kwargs["detail"])
+        click.assert_not_called()
+
     def test_coordinate_click_requires_confirmation_without_context(self):
         with (
             patch.object(control.confirm, "request", return_value="pending") as gate,
