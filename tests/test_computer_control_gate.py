@@ -98,6 +98,8 @@ class ComputerControlGateTests(unittest.TestCase):
     def test_risky_ui_intent_detection_supports_russian_and_uzbek(self):
         self.assertTrue(control._needs_ui_confirmation("Отправить сообщение"))
         self.assertTrue(control._needs_ui_confirmation("To'lovni tasdiqlash"))
+        self.assertTrue(control._needs_ui_confirmation("Sign in"))
+        self.assertTrue(control._needs_ui_confirmation("Войти"))
         self.assertTrue(control._needs_ui_confirmation("кнопка"))
         self.assertTrue(control._needs_ui_confirmation("OK"))
         self.assertTrue(control._needs_ui_confirmation("Да"))
