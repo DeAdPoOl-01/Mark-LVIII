@@ -560,10 +560,10 @@ def _active_input_safety() -> str:
         focused = [element for element in view.elements if element.focused]
         if any(element.protected for element in focused):
             return "protected"
-        if view.degraded:
-            return "unknown"
         if not focused and any(element.protected for element in view.elements):
             return "protected"
+        if view.degraded:
+            return "unknown"
         if not focused:
             return "unknown"
         return "safe"
