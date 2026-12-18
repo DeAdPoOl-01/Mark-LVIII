@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from actions import code_helper
@@ -9,11 +10,11 @@ from actions import code_helper
 
 class CodeHelperPathSecurityTests(unittest.TestCase):
     def test_relative_output_path_stays_under_desktop(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            desktop = Path(tmp) / "Desktop"
-            with unittest.mock.patch.object(code_helper, "DESKTOP", desktop):
-                target = code_helper._resolve_save_path("projects/demo.py", "python")
-            self.assertEqual(target, (desktop / "projects" / "demo.py").resolve())
+        target = code_helper._resolve_save_path("projects/demo.py", "python")
+        self.assertEqual(
+            target,
+            (Path.home() / "Desktop" / "projects" / "demo.py").resolve(),
+        )
 
     def test_absolute_output_outside_user_profile_is_rejected(self):
         outside = Path(Path.home().anchor) / "jarvis-outside-test.py"
@@ -22,13 +23,13 @@ class CodeHelperPathSecurityTests(unittest.TestCase):
 
     def test_parent_traversal_outside_user_profile_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
-            desktop = Path(tmp) / "Desktop"
-            with unittest.mock.patch.object(code_helper, "DESKTOP", desktop):
+            desktop = Path.home() / "Desktop"
+            with patch.object(code_helper, "DESKTOP", desktop):
                 with self.assertRaises(PermissionError):
                     code_helper._resolve_save_path("../../outside.py", "python")
 
     def test_output_path_cannot_traverse_a_symlink(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
             root = Path(tmp)
             target = root / "real"
             target.mkdir()
