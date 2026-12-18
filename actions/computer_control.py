@@ -529,6 +529,10 @@ _MESSAGING_WINDOW = re.compile(
     r"wechat|viber|line",
     re.IGNORECASE,
 )
+_BROWSER_WINDOW = re.compile(
+    r"chrome|chromium|edge|firefox|brave|opera|safari|browser",
+    re.IGNORECASE,
+)
 _TERMINAL_WINDOW = re.compile(
     r"windows terminal|powershell|command prompt|cmd\.exe|\bterminal\b|"
     r"\bbash\b|\bzsh\b|\bwsl\b",
@@ -554,9 +558,9 @@ def _needs_text_confirmation(window_title: str, text: str) -> bool:
     return bool(
         _MESSAGING_WINDOW.search(title)
         or _TERMINAL_WINDOW.search(title)
+        or _BROWSER_WINDOW.search(title)
         or _RUN_WINDOW.search(title)
-        or "\n" in body
-        or "\r" in body
+        or (not title and ("\n" in body or "\r" in body))
     )
 
 
@@ -573,7 +577,12 @@ def _needs_hotkey_confirmation(keys) -> bool:
         {"ctrl", "shift", "enter"},
         {"win", "r"},
     )
-    return "delete" in normalized or any(normalized == combo for combo in risky)
+    return (
+        "delete" in normalized
+        or "enter" in normalized
+        or "return" in normalized
+        or any(normalized == combo for combo in risky)
+    )
 
 
 def _needs_ui_confirmation(description: str) -> bool:
