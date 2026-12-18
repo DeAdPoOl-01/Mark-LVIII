@@ -52,22 +52,30 @@ def _clean_code(text: str) -> str:
 
 def _safe_user_output_path(path: Path) -> Path:
     """Keep generated or edited code under the user profile and off symlinks."""
-    home_lex = Path.home().expanduser().absolute()
+    home = Path.home().resolve()
     candidate = Path(path).expanduser().absolute()
-    try:
-        relative = candidate.relative_to(home_lex)
-    except ValueError as exc:
-        raise PermissionError("code output must stay inside your user profile") from exc
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(home):
+        raise PermissionError("code output must stay inside your user profile")
 
-    cursor = home_lex
-    for part in relative.parts:
-        cursor = cursor / part
+    # Resolve each lexical ancestor until it maps back to the real home path.
+    # This also works when Windows exposes the profile through its 8.3 alias.
+    cursor = candidate
+    while True:
         if cursor.is_symlink():
             raise PermissionError("code output cannot traverse symbolic links")
-    resolved = candidate.resolve()
-    if not resolved.is_relative_to(Path.home().resolve()):
-        raise PermissionError("code output must stay inside your user profile")
+        try:
+            if cursor.resolve() == home:
+                break
+        except OSError:
+            raise PermissionError("code output path could not be resolved safely")
+        parent = cursor.parent
+        if parent == cursor:
+            break
+        cursor = parent
     return resolved
+
+
 
 
 def _resolve_save_path(output_path: str, language: str) -> Path:
