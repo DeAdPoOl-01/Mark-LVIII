@@ -66,7 +66,7 @@ class FileControllerSecurityTests(unittest.TestCase):
 
             with patch.object(file_controller, "_SAFE_ROOTS", [root]):
                 result = file_controller.copy_file(
-                    str(root), name="notes.txt", destination=".ssh"
+                    str(root), name="notes.txt", destination=str(secret_dir)
                 )
 
             self.assertIn("Change blocked", result)
