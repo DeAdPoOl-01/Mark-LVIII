@@ -1,6 +1,7 @@
 """Browser navigation accepts only ordinary web URLs."""
 
 import tempfile
+import stat
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,6 +74,21 @@ class BrowserUrlSafetyTests(unittest.TestCase):
         self.assertEqual(result, "pending")
         gate.assert_called_once()
         self.assertIn("192.168.1.1", gate.call_args.kwargs["detail"])
+
+    def test_windows_reparse_points_are_rejected(self):
+        fake_metadata = SimpleNamespace(
+            st_mode=stat.S_IFDIR,
+            st_file_attributes=0x400,
+        )
+        with patch.object(Path, "lstat", return_value=fake_metadata):
+            self.assertTrue(
+                browser_control._is_filesystem_reparse_point(Path("C:/profile/link"))
+            )
+
+    def test_unreadable_screenshot_path_metadata_fails_closed(self):
+        with patch.object(Path, "lstat", side_effect=OSError("access denied")):
+            with self.assertRaises(PermissionError):
+                browser_control._is_filesystem_reparse_point(Path("C:/profile/capture.png"))
 
     def test_browser_screenshot_paths_are_confined_and_unique(self):
         with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
