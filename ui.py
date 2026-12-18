@@ -159,10 +159,11 @@ class JarvisUI:
     def on_audio_device_change(self, cb):
         self._win.on_audio_device_change = cb
 
-    def show_confirm(self, title: str, detail: str) -> None:
-        """Thread-safe: raise the irreversible-action gate. Called from action
-        handlers running in executor threads, so it goes through a signal."""
-        self._win._confirm_sig.emit(str(title)[:120], str(detail)[:300])
+    def show_confirm(self, title: str, detail: str, request_id: str) -> None:
+        """Thread-safe: raise the request-bound irreversible-action gate."""
+        self._win._confirm_sig.emit(
+            str(title)[:120], str(detail)[:300], str(request_id)[:64]
+        )
 
     def hide_confirm(self) -> None:
         """Thread-safe: take the gate down."""
