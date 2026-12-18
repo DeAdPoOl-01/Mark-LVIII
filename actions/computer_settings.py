@@ -883,6 +883,8 @@ _IRREVERSIBLE = {
     "toggle_wifi": ("Switch WiFi off or on",
                     "If this switches WiFi off, JARVIS loses its connection and "
                     "cannot switch it back on by voice."),
+    "enter":       ("Press Enter in the active window",
+                    "The focused application may submit a form, send a message, or confirm a transaction."),
 }
 
 # Kept so anything still importing the old name keeps working.
@@ -1050,9 +1052,10 @@ def computer_settings(
                 "there is already a confirmation waiting on screen - the user "
                 "has to answer that one first",
                 wanted=action)
+        repeat = max(1, min(20, _number(params.get("times")) or 1)) if action == "enter" else 1
         return confirm.request(
             key=action, title=title, detail=detail,
-            run=lambda f=func, a=action: (f(), f"{a} done.")[1],
+            run=lambda f=func, a=action, n=repeat: ([f() for _ in range(n)], f"{a} done.")[1],
         )
 
     if action in ("volume_set", "set_volume"):
