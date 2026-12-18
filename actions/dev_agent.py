@@ -1640,7 +1640,29 @@ def dev_agent(
     if mode == "improve" or (folder and mode != "build"):
         if not description:
             return "Tell me what to change in the folder, sir."
-        return _start_improve(folder, description, speak=speak, player=player)
+        resolved_folder = _resolve_folder(folder)
+        if resolved_folder is None:
+            return ("I need a project folder for that, sir — drop one into the upload "
+                    "box, or tell me its path.")
+        refusal = _refusal(resolved_folder)
+        if refusal:
+            return refusal
+        folder = str(resolved_folder)
+        return confirm.request(
+            key=f"dev-agent:improve:{folder}",
+            title="Modify an existing project",
+            detail=(
+                f"Folder: {folder}\n"
+                f"Requested changes: {description}\n\n"
+                "JARVIS will read the project, create backups, modify or create source files, "
+                "run the project's available tests, and may install a missing dependency. "
+                "No project changes begin until you confirm here. Arbitrary shell commands "
+                "and inline interpreter execution remain blocked."
+            ),
+            run=lambda: _start_improve(
+                folder, description, speak=speak, player=player,
+            ),
+        )
     language     = p.get("language", "python").strip()
     project_name = p.get("project_name", "").strip()
     timeout      = max(1, min(120, int(p.get("timeout", 30))))
