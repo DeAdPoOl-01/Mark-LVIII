@@ -34,6 +34,12 @@ class ScreenviewSensitiveFieldTests(unittest.TestCase):
             "Код подтверждения",
             "Tasdiqlash kodi",
             "JSHSHIR",
+            "API key",
+            "Private key",
+            "Recovery phrase",
+            "Seed phrase",
+            "Ключ доступа",
+            "Maxfiy kalit",
         ):
             with self.subTest(label=label):
                 self.assertTrue(screenview._is_sensitive_field_hint(label))
