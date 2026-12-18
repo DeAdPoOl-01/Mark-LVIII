@@ -1442,7 +1442,10 @@ def _improve_folder(folder: Path, instruction: str, player=None) -> str:
         _log(player, f"  {c['action']:6} {c['path']}")
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = folder / _BACKUP_DIR / stamp
+    try:
+        backup = _project_file_path(folder, f"{_BACKUP_DIR}/{stamp}")
+    except (ValueError, OSError) as exc:
+        return f"I could not create a safe backup location, sir: {exc}"
     edited: list[str] = []
     created: list[str] = []
     written: dict[str, str] = {}
@@ -1466,7 +1469,9 @@ def _improve_folder(folder: Path, instruction: str, player=None) -> str:
             _log(player, f"Kept {rel} as it was — {why}.")
             continue
         if c["action"] == "edit":
-            dest = backup / rel
+            dest = _project_file_path(
+                folder, f"{_BACKUP_DIR}/{stamp}/{rel}"
+            )
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(target, dest)
             edited.append(rel)
