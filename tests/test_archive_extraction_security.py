@@ -1,5 +1,6 @@
 """Archive extraction rejects traversal and waits for human approval."""
 
+import io
 import stat
 import tempfile
 import unittest
@@ -8,9 +9,39 @@ from pathlib import Path
 from unittest.mock import patch
 
 from actions import file_processor
+from actions.file_processor import _copy_archive_member
 
 
 class ArchiveExtractionSecurityTests(unittest.TestCase):
+    def test_actual_archive_output_cannot_exceed_declared_member_size(self):
+        source = io.BytesIO(b"x" * 32)
+        destination = io.BytesIO()
+        with self.assertRaisesRegex(ValueError, "declared size"):
+            _copy_archive_member(source, destination, expected_size=8, remaining_total=100)
+        self.assertEqual(destination.getvalue(), b"")
+
+    def test_actual_archive_output_cannot_exceed_aggregate_limit(self):
+        source = io.BytesIO(b"x" * 32)
+        destination = io.BytesIO()
+        with self.assertRaisesRegex(ValueError, "1 GiB"):
+            _copy_archive_member(source, destination, expected_size=32, remaining_total=8)
+        self.assertEqual(destination.getvalue(), b"")
+
+    def test_archive_member_size_must_match_declared_size(self):
+        source = io.BytesIO(b"short")
+        destination = io.BytesIO()
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            _copy_archive_member(source, destination, expected_size=10, remaining_total=100)
+
+    def test_archive_member_copy_accepts_exact_size(self):
+        source = io.BytesIO(b"safe content")
+        destination = io.BytesIO()
+        copied = _copy_archive_member(
+            source, destination, expected_size=12, remaining_total=100
+        )
+        self.assertEqual(copied, 12)
+        self.assertEqual(destination.getvalue(), b"safe content")
+
     def test_safe_zip_extracts_into_new_destination(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
