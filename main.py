@@ -1721,9 +1721,11 @@ class JarvisLive:
                 self._keep_task(asyncio.create_task(_do_shutdown()))
 
             elif self._action_registry.has(name):
-                # file_processor: fall back to the currently-uploaded file when none is given
-                if name == "file_processor" and not args.get("file_path") and self.ui.current_file:
-                    args["file_path"] = self.ui.current_file
+                # The model may choose the operation, never an arbitrary local path.
+                # Always bind file processing to the file selected in the UI.
+                if name == "file_processor":
+                    from core.upload_scope import bind_selected_file
+                    args = bind_selected_file(args, self.ui.current_file)
                 # dev_agent: a folder in the upload box is where the work goes.
                 #
                 # Decided HERE, not left to the model. Told plainly in the tool
