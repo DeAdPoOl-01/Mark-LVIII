@@ -993,7 +993,12 @@ class DashboardServer:
 </style></head>
 <body><div><h2>Link Expired</h2>
 <p>Press <strong style="color:#dde3ed">Remote Control</strong> in JARVIS to get a new QR code.</p>
-</div></body></html>""")
+</div></body></html>""", headers={
+                "Cache-Control": "no-store, max-age=0",
+                "Pragma": "no-cache",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            })
 
             self._throttle.clear(who)
             del self._pending_keys[key]
@@ -1024,7 +1029,12 @@ class DashboardServer:
   setTimeout(function(){{location.replace('/')}},400);
 </script>
 <p>Connecting to JARVIS…</p>
-</body></html>""")
+</body></html>""", headers={
+                "Cache-Control": "no-store, max-age=0",
+                "Pragma": "no-cache",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            })
             response.set_cookie(
                 "jarvis_device", dev_tok,
                 max_age=_DEVICE_TOKEN_TTL_SECONDS,
