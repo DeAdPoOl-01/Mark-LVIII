@@ -570,7 +570,10 @@ Investigate ONE question from the plan.
                 lines.append(f"[{n}]{stance} {f['claim']}{quote}{date} · "
                              f"{_CHECK_LABEL.get(f['support'], f['support'])}")
         text = "\n".join(lines).strip()
-        return text if len(text) <= limit else text[:limit] + "\n[findings list truncated]"
+        if not text:
+            return ""
+        bounded = text if len(text) <= limit else text[:limit] + "\n[findings list truncated]"
+        return outcome.untrusted("research-findings", bounded)
 
     def _review(self) -> None:
         state = self._state()
@@ -669,7 +672,10 @@ that claim more than any finding says (a number, a date, a comparison no finding
 list a statement just because its finding is marked unverified when the report already says so.
 Return ONLY JSON: {"unsupported": [{"statement": "...", "why": "..."}]} — an empty list when
 the report stays within its findings."""),
-                [{"role": "user", "text": f"[REPORT]\n{body}\n\n[FINDINGS]\n{self._digest(findings, renumber)}"}])
+                [{"role": "user", "text": (
+                    f"[REPORT]\n{outcome.untrusted('draft-report', body)}"
+                    f"\n\n[FINDINGS]\n{self._digest(findings, renumber)}"
+                )}])
             problems = [p for p in ((parse_json((check or {}).get("text")) or {}).get("unsupported") or [])
                         if isinstance(p, dict) and p.get("statement")][:8]
             if problems:
@@ -677,10 +683,13 @@ the report stays within its findings."""),
 Revise the report: for each listed statement, bring it back to what the findings say, or remove
 it. Change nothing else. Keep {language} throughout, the headings and the [n] citations.
 Return the whole revised report and nothing else."""),
-                    [{"role": "user", "text": f"[REPORT]\n{body}\n\n[UNSUPPORTED]\n"
-                                              + "\n".join(f"- {p['statement']} ({p.get('why', '')})"
-                                                          for p in problems)
-                                              + f"\n\n[FINDINGS]\n{self._digest(findings, renumber)}"}])
+                    [{"role": "user", "text": (
+                        f"[REPORT]\n{outcome.untrusted('draft-report', body)}"
+                        f"\n\n[UNSUPPORTED]\n{outcome.untrusted('verification-notes', chr(10).join(
+                            f"- {p['statement']} ({p.get('why', '')})" for p in problems
+                        ))}"
+                        f"\n\n[FINDINGS]\n{self._digest(findings, renumber)}"
+                    )}])
                 text = ((fixed or {}).get("text") or "").strip()
                 if len(text) > len(body) * 0.5:
                     body = fix_citations(text, valid)
