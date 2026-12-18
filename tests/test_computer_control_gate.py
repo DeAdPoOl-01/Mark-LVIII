@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from actions import computer_control as control
+from core import screenview
 
 
 class ComputerControlGateTests(unittest.TestCase):
@@ -128,7 +129,7 @@ class ComputerControlGateTests(unittest.TestCase):
     def test_active_input_safety_accepts_a_verified_non_secret_focus(self):
         view = SimpleNamespace(
             degraded=False,
-            elements=[SimpleNamespace(focused=True, protected=False)],
+            elements=[SimpleNamespace(focused=True, protected=False, role=screenview.ROLE_EDIT)],
         )
         with patch("core.screenview.look", return_value=view):
             self.assertEqual(control._active_input_safety(), "safe")
@@ -194,6 +195,43 @@ class ComputerControlGateTests(unittest.TestCase):
         gate.assert_called_once()
         self.assertIn(command, gate.call_args.kwargs["detail"])
         paste.assert_not_called()
+
+    def test_clear_field_requires_confirmation_and_rechecks_focus(self):
+        with (
+            patch.object(control, "_active_input_safety", side_effect=["safe", "safe"]),
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+            patch.object(control, "_clear_field") as clear,
+        ):
+            result = control.computer_control({"action": "clear_field"})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn("remove all text", gate.call_args.kwargs["detail"])
+        clear.assert_not_called()
+
+    def test_clear_field_refuses_protected_or_unknown_focus(self):
+        for state in ("protected", "unknown"):
+            with self.subTest(state=state):
+                with (
+                    patch.object(control, "_active_input_safety", return_value=state),
+                    patch.object(control.confirm, "request") as gate,
+                    patch.object(control, "_clear_field") as clear,
+                ):
+                    result = control.computer_control({"action": "clear_field"})
+                self.assertIn("nothing was cleared", str(result))
+                gate.assert_not_called()
+                clear.assert_not_called()
+
+    def test_clipboard_contents_require_approval_before_becoming_model_context(self):
+        with (
+            patch.object(control, "_clipboard_get", return_value="private clipboard text"),
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+            patch.object(control.outcome, "untrusted") as share,
+        ):
+            result = control.computer_control({"action": "copy"})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertNotIn("private clipboard text", gate.call_args.kwargs["detail"])
+        share.assert_not_called()
 
     def test_destructive_hotkeys_and_delete_require_confirmation(self):
         for keys in ("alt+f4", "ctrl+w", "shift+delete", "ctrl+enter", "ctrl+s", "ctrl+v", "enter"):
