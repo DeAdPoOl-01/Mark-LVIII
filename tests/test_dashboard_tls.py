@@ -14,6 +14,8 @@ from dashboard.server import (
     MAX_AUDIO_FRAME_BYTES,
     MAX_PENDING_COMMANDS,
     _DEVICE_TOKEN_TTL_SECONDS,
+    _Throttle,
+    _LOGIN_MAX_TRIES,
 )
 
 
@@ -74,6 +76,26 @@ class DashboardTlsTests(unittest.TestCase):
                   / "dashboard" / "server.py").read_text(encoding="utf-8")
         self.assertIn('httponly=True, secure=True, samesite="strict"', source)
         self.assertEqual(_DEVICE_TOKEN_TTL_SECONDS, 30 * 24 * 3600)
+
+    def test_pairing_throttle_blocks_repeated_failures_and_clears_on_success(self):
+        throttle = _Throttle()
+        address = "192.0.2.25"
+        self.assertEqual(throttle.blocked_for(address), 0.0)
+        for _ in range(_LOGIN_MAX_TRIES):
+            throttle.record_failure(address)
+        self.assertGreater(throttle.blocked_for(address), 0.0)
+        throttle.clear(address)
+        self.assertEqual(throttle.blocked_for(address), 0.0)
+
+    def test_qr_auto_login_route_uses_the_same_pairing_throttle(self):
+        source = (Path(__file__).resolve().parents[1]
+                  / "dashboard" / "server.py").read_text(encoding="utf-8")
+        start = source.index('async def auto_login(req: Request, key: str = ""):')
+        end = source.index('@app.post("/api/device-login")', start)
+        route = source[start:end]
+        self.assertIn("self._throttle.blocked_for(who)", route)
+        self.assertIn("self._throttle.record_failure(who)", route)
+        self.assertIn("self._throttle.clear(who)", route)
 
     def test_tls_is_unavailable_until_both_certificate_files_exist(self):
         with tempfile.TemporaryDirectory() as tmp:
