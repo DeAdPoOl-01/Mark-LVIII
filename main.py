@@ -383,9 +383,9 @@ TOOL_DECLARATIONS = [
     {
         "name": "system_status",
         "description": (
-            "Returns real-time system metrics: CPU usage, RAM, GPU load, CPU temperature, "
-            "uptime, and process count. Use when the user asks about computer performance, "
-            "temperature, memory, or resource usage."
+            "Returns a system snapshot: CPU, RAM, swap, disk capacity, network byte counters, "
+            "battery state, top memory-consuming processes, GPU load, CPU temperature, uptime, "
+            "and process count. Use when the user asks about computer health or performance."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -1227,12 +1227,14 @@ class JarvisLive:
         except Exception as e:
             print(f"[Dashboard] Firewall check skipped: {e}")
         key    = self._dashboard.new_key()
-        url    = self._dashboard.get_url()
-        manual = self._dashboard.get_manual_url()
-        # The bind error travels with the URL because the UI has no reference to
-        # this object — it only ever sees what this callback returns.
+        url         = self._dashboard.get_url()
+        manual      = self._dashboard.get_manual_url()
+        fingerprint = self._dashboard.get_tls_fingerprint()
+        # The bind error and public TLS fingerprint travel with the URL because
+        # the overlay has no direct reference to the server object.
         return (url, key, f"{url}/auto-login?key={key}", manual,
-                getattr(self._dashboard, "_bind_error", "") or "")
+                getattr(self._dashboard, "_bind_error", "") or "",
+                fingerprint)
 
     def _on_text_command(self, text: str):
         if not self._loop or not self.session:

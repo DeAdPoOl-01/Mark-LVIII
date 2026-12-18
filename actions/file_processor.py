@@ -21,12 +21,13 @@ import re
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from datetime import datetime
 
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
-from core import gemini
+from core import confirm, gemini
 
 def _get_api_key() -> str:
     config_path = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
@@ -81,9 +82,17 @@ def _file_size_str(path: Path) -> str:
     return f"{size/1024**3:.1f} GB"
 
 def _output_path(src: Path, suffix: str, new_ext: str = None) -> Path:
-    ext  = new_ext or src.suffix
-    name = f"{src.stem}_{suffix}{ext}"
-    return src.parent / name
+    """Choose a new output name; never silently overwrite a previous result."""
+    ext = new_ext or src.suffix
+    base = f"{src.stem}_{suffix}"
+    candidate = src.parent / f"{base}{ext}"
+    if not candidate.exists():
+        return candidate
+    for index in range(1, 10_000):
+        candidate = src.parent / f"{base}_{index}{ext}"
+        if not candidate.exists():
+            return candidate
+    raise FileExistsError("Could not find a free output filename.")
 
 def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
     try:
@@ -464,17 +473,26 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
 
     if action == "run":
         if ext == "py":
-            try:
-                result = subprocess.run(
-                    ["python", str(path)],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
-                )
-                out = result.stdout or result.stderr
-                return f"Output:\n{out[:2000]}" if out else "No output."
-            except subprocess.TimeoutExpired:
-                return "Execution timed out (30s)."
-            except Exception as e:
-                return f"Run failed: {e}"
+            def _run_python_file() -> str:
+                try:
+                    result = subprocess.run(
+                        [sys.executable, str(path)],
+                        capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=30
+                    )
+                    out = result.stdout or result.stderr
+                    return f"Output:\n{out[:2000]}" if out else "No output."
+                except subprocess.TimeoutExpired:
+                    return "Execution timed out (30s)."
+                except Exception as e:
+                    return f"Run failed: {e}"
+
+            return confirm.request(
+                key=f"file-processor:run:{path.resolve()}",
+                title="Run uploaded Python file",
+                detail=f"File: {path.resolve()}\n\nThis script will execute under your Windows user account and may access files, the network, or system resources.",
+                run=_run_python_file,
+            )
         return f"Direct execution not supported for .{ext} files."
 
     if action == "info":
@@ -715,6 +733,130 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
 
     return f"Unknown video action: '{action}'. Try: info, trim, extract_audio, extract_frame, compress, transcribe, convert"
 
+_ARCHIVE_MAX_FILES = 10_000
+_ARCHIVE_MAX_UNPACKED_BYTES = 1024 * 1024 * 1024
+
+
+def _archive_member_target(root: Path, raw_name: str) -> Path:
+    """Resolve an archive member without permitting absolute or parent paths."""
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    name = str(raw_name or "")
+    normalized = name.replace("\\", "/")
+    posix = PurePosixPath(normalized)
+    windows = PureWindowsPath(name)
+    if (not normalized or "\x00" in normalized or posix.is_absolute()
+            or windows.is_absolute() or windows.drive
+            or any(part in ("..", "") for part in posix.parts)):
+        raise ValueError(f"Unsafe archive path: {raw_name!r}")
+    target = (root / Path(*posix.parts)).resolve()
+    root_resolved = root.resolve()
+    if not target.is_relative_to(root_resolved):
+        raise ValueError(f"Archive path escapes destination: {raw_name!r}")
+    return target
+
+
+def _safe_extract_archive(archive_path: Path, destination: Path) -> str:
+    """Extract ZIP/TAR archives into a temporary directory after validation."""
+    import stat
+    import tarfile
+    import zipfile
+
+    source = archive_path.resolve()
+    dest = destination.expanduser()
+    if dest.is_symlink():
+        raise ValueError("The extraction destination must not be a symbolic link.")
+    dest = dest.resolve()
+    allowed_roots = [Path.home().resolve(), Path(tempfile.gettempdir()).resolve()]
+    if not any(dest.is_relative_to(root) for root in allowed_roots):
+        raise PermissionError("Extraction destination must be inside your home or temporary folder.")
+    if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+        raise FileExistsError("Extraction destination already contains files; choose an empty folder.")
+
+    ext = source.suffix.lower()
+    entries = []
+    total_size = 0
+    seen = set()
+
+    if zipfile.is_zipfile(source):
+        with zipfile.ZipFile(source) as zf:
+            infos = zf.infolist()
+            if len(infos) > _ARCHIVE_MAX_FILES:
+                raise ValueError("Archive contains too many entries.")
+            for info in infos:
+                target = _archive_member_target(dest, info.filename)
+                mode = (info.external_attr >> 16) & 0o170000
+                if mode == stat.S_IFLNK:
+                    raise ValueError(f"Symbolic links are not allowed: {info.filename}")
+                if mode not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise ValueError(f"Special archive entry is not allowed: {info.filename}")
+                if str(target).casefold() in seen:
+                    raise ValueError(f"Duplicate archive path: {info.filename}")
+                seen.add(str(target).casefold())
+                if info.file_size < 0:
+                    raise ValueError("Invalid archive entry size.")
+                total_size += info.file_size
+                entries.append(("zip", info, target))
+    else:
+        try:
+            tf = tarfile.open(source, mode="r:*")
+        except Exception as exc:
+            raise ValueError(f"Unsupported or invalid archive: {exc}") from exc
+        with tf:
+            members = tf.getmembers()
+            if len(members) > _ARCHIVE_MAX_FILES:
+                raise ValueError("Archive contains too many entries.")
+            for member in members:
+                target = _archive_member_target(dest, member.name)
+                if not (member.isdir() or member.isfile()):
+                    raise ValueError(f"Links and special TAR entries are not allowed: {member.name}")
+                if str(target).casefold() in seen:
+                    raise ValueError(f"Duplicate archive path: {member.name}")
+                seen.add(str(target).casefold())
+                if member.size < 0:
+                    raise ValueError("Invalid archive entry size.")
+                total_size += member.size if member.isfile() else 0
+                entries.append(("tar", member, target))
+    if total_size > _ARCHIVE_MAX_UNPACKED_BYTES:
+        raise ValueError("Archive expands beyond the 1 GiB safety limit.")
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    temp_root = Path(tempfile.mkdtemp(prefix=f".{dest.name or 'archive'}-extract-", dir=dest.parent))
+    try:
+        if zipfile.is_zipfile(source):
+            with zipfile.ZipFile(source) as zf:
+                for kind, info, target in entries:
+                    relative = target.relative_to(dest)
+                    out = temp_root / relative
+                    if info.is_dir():
+                        out.mkdir(parents=True, exist_ok=True)
+                    else:
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        with zf.open(info) as src, out.open("xb") as dst:
+                            shutil.copyfileobj(src, dst)
+        else:
+            with tarfile.open(source, mode="r:*") as tf:
+                for kind, member, target in entries:
+                    relative = target.relative_to(dest)
+                    out = temp_root / relative
+                    if member.isdir():
+                        out.mkdir(parents=True, exist_ok=True)
+                    else:
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        src = tf.extractfile(member)
+                        if src is None:
+                            raise ValueError(f"Could not read archive entry: {member.name}")
+                        with src, out.open("xb") as dst:
+                            shutil.copyfileobj(src, dst)
+        if dest.exists():
+            dest.rmdir()
+        temp_root.rename(dest)
+        return f"Extracted {len(entries)} entries to: {dest}"
+    except Exception:
+        shutil.rmtree(temp_root, ignore_errors=True)
+        raise
+
+
 def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
     action = action or "list"
 
@@ -737,13 +879,21 @@ def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
             return f"List failed: {e}"
 
     if action == "extract":
-        dest = Path(params.get("destination", str(path.parent / path.stem)))
-        dest.mkdir(parents=True, exist_ok=True)
+        dest = Path(params.get("destination", str(path.parent / path.stem))).expanduser()
         try:
-            shutil.unpack_archive(path, dest)
-            return f"Extracted to: {dest}"
+            resolved = dest.resolve()
+            return confirm.request(
+                key=f"archive-extract:{path.resolve()}:{resolved}",
+                title="Extract archive safely",
+                detail=(
+                    f"Archive: {path.resolve()}\nDestination: {resolved}\n\n"
+                    "JARVIS will inspect every entry, reject path traversal, links and special files, "
+                    "limit extraction to 1 GiB, and refuse to overwrite an existing non-empty folder."
+                ),
+                run=lambda src=path.resolve(), target=resolved: _safe_extract_archive(src, target),
+            )
         except Exception as e:
-            return f"Extract failed: {e}"
+            return f"Extract blocked: {e}"
 
     return f"Unknown archive action: '{action}'. Try: list, extract"
 

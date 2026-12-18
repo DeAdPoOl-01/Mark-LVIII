@@ -1,0 +1,55 @@
+"""Security tests for the autonomous coding agent's execution boundary."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from actions import dev_agent as agent
+
+
+class DevAgentSecurityTests(unittest.TestCase):
+    def test_dependency_options_and_urls_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(agent.subprocess, "run") as run:
+            result = agent._install_dependencies(["--index-url=https://evil.invalid"], Path(tmp))
+        self.assertIn("installation blocked", result.lower())
+        run.assert_not_called()
+
+    def test_inline_python_and_shell_commands_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(agent.subprocess, "run") as run:
+            inline = agent._run_project("python -c print(1)", Path(tmp))
+            shell = agent._run_project("powershell -Command whoami", Path(tmp))
+        self.assertIn("blocked", inline.lower())
+        self.assertIn("blocked", shell.lower())
+        run.assert_not_called()
+
+    def test_entry_point_cannot_escape_project_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "project"
+            root.mkdir()
+            outside = Path(tmp) / "outside.py"
+            outside.write_text("print('outside')", encoding="utf-8")
+            with patch.object(agent.subprocess, "run") as run:
+                result = agent._run_project("python ../outside.py", root)
+            self.assertIn("inside the project folder", result)
+            run.assert_not_called()
+
+    def test_build_requires_hud_confirmation_before_starting(self):
+        with (
+            patch.object(agent.confirm, "request", return_value="pending") as gate,
+            patch.object(agent, "_start_build") as start,
+        ):
+            result = agent.dev_agent({
+                "mode": "build",
+                "description": "Create a small desktop utility",
+                "language": "python",
+            })
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn("may install third-party dependencies",
+                      gate.call_args.kwargs["detail"])
+        start.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

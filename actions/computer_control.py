@@ -15,7 +15,7 @@ import time
 import random
 from pathlib import Path
 
-from core import appidentity, outcome
+from core import appidentity, confirm, outcome
 from core.lazyimport import LazyModule, installed
 
 # pyautogui and pyperclip are imported on first USE, not at launch — see
@@ -177,7 +177,7 @@ def _type(text: str, interval: float = 0.03) -> str:
     _require_pyautogui()
     time.sleep(0.3)
     pyautogui.typewrite(text, interval=interval)
-    return f"Typed: {text[:60]}{'…' if len(text) > 60 else ''}"
+    return f"Typed {len(text)} characters."
 
 
 def _smart_type(text: str, clear_first: bool = True) -> str:
@@ -191,10 +191,10 @@ def _smart_type(text: str, clear_first: bool = True) -> str:
         time.sleep(0.1)
         paste_key = "command" if _get_os() == "mac" else "ctrl"
         pyautogui.hotkey(paste_key, "v")
-        return f"Smart-typed (clipboard): {text[:60]}{'…' if len(text) > 60 else ''}"
+        return f"Smart-typed {len(text)} characters."
 
     pyautogui.typewrite(text, interval=0.04)
-    return f"Smart-typed: {text[:60]}{'…' if len(text) > 60 else ''}"
+    return f"Smart-typed {len(text)} characters."
 
 
 def _click(x=None, y=None, button: str = "left", clicks: int = 1) -> str:
@@ -258,7 +258,7 @@ def _clipboard_paste(text: str) -> str:
         _require_pyautogui()
         paste_key = "command" if _get_os() == "mac" else "ctrl"
         pyautogui.hotkey(paste_key, "v")
-        return f"Pasted: {text[:60]}{'…' if len(text) > 60 else ''}"
+        return f"Pasted {len(text)} characters."
     return "pyperclip not available"
 
 
@@ -505,6 +505,17 @@ def _screen_find(description: str) -> tuple[int, int] | None:
 
     return None
 
+_RISKY_UI_INTENT = re.compile(
+    r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|"
+    r"transfer|checkout|order|subscribe|cancel subscription)\b",
+    re.IGNORECASE,
+)
+
+
+def _needs_ui_confirmation(description: str) -> bool:
+    return bool(_RISKY_UI_INTENT.search(str(description or "")))
+
+
 def computer_control(
     parameters: dict,
     response=None,
@@ -565,7 +576,11 @@ def computer_control(
         # core/outcome.is_problem().
         print(f"[ComputerControl] {action}")
 
-    print(f"[ComputerControl] ▶ {action}  {params}")
+    safe_params = dict(params)
+    for private_field in ("text", "message", "password", "content"):
+        if private_field in safe_params:
+            safe_params[private_field] = "[redacted]"
+    print(f"[ComputerControl] Action: {action}  {safe_params}")
 
     try:
 
@@ -599,10 +614,25 @@ def computer_control(
         if action == "hotkey":
             raw  = params.get("keys", "")
             keys = [k.strip() for k in raw.split("+")] if isinstance(raw, str) else raw
+            if any(str(k).casefold() in ("enter", "return") for k in keys):
+                return confirm.request(
+                    key="computer-control:hotkey-enter",
+                    title="Press Enter in the active window",
+                    detail="This key combination may submit a form, send a message, or confirm a transaction.",
+                    run=lambda ks=tuple(keys): _hotkey(*ks) or "Key combination sent.",
+                )
             return _hotkey(*keys)
 
         if action == "press":
-            return _press(params.get("key", "enter"))
+            key = str(params.get("key", "enter"))
+            if key.casefold() in ("enter", "return"):
+                return confirm.request(
+                    key="computer-control:press-enter",
+                    title="Press Enter in the active window",
+                    detail="The focused application may submit a form, send a message, or confirm a transaction.",
+                    run=lambda k=key: (_press(k), f"Pressed {k}.")[1],
+                )
+            return _press(key)
 
         if action == "scroll":
             return _scroll(
@@ -628,6 +658,14 @@ def computer_control(
             coords = _screen_find(desc)
             if coords:
                 time.sleep(0.2)
+                if _needs_ui_confirmation(desc):
+                    return confirm.request(
+                        key=f"computer-control:screen-click:{str(desc)[:80]}",
+                        title=f"Click '{str(desc)[:60]}'",
+                        detail=f"JARVIS identified this screen target: {desc}. The action may have an external or destructive effect.",
+                        run=lambda xy=coords: (_click(x=xy[0], y=xy[1]),
+                                               f"Clicked '{desc}' at {xy}.")[1],
+                    )
                 _click(x=coords[0], y=coords[1])
                 return f"Clicked '{desc}' at {coords}"
             return f"Element not found on screen: '{desc}'"

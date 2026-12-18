@@ -1,0 +1,91 @@
+"""Regression tests for fail-closed remote dashboard security."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from dashboard.server import (
+    DashboardServer,
+    _tls_pair_available,
+    _COMPROMISED_TLS_CERT_FINGERPRINTS,
+    _websocket_token_from_header,
+    MAX_COMMAND_CHARS,
+    MAX_AUDIO_FRAME_BYTES,
+    MAX_PENDING_COMMANDS,
+    _DEVICE_TOKEN_TTL_SECONDS,
+)
+
+
+class DashboardTlsTests(unittest.TestCase):
+    def test_dashboard_url_never_downgrades_to_http(self):
+        server = DashboardServer.__new__(DashboardServer)
+        server._ip = "192.0.2.10"
+        self.assertEqual(server.get_url(), "https://192.0.2.10:8001")
+
+    def test_ssl_enabled_uses_the_local_certificate_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            certs = Path(tmp) / "config" / "certs"
+            certs.mkdir(parents=True)
+            with patch("dashboard.server.BASE_DIR", Path(tmp)):
+                self.assertFalse(DashboardServer._ssl_enabled())
+                (certs / "jarvis.key").write_text("key", encoding="utf-8")
+                (certs / "jarvis.crt").write_text("cert", encoding="utf-8")
+                self.assertTrue(DashboardServer._ssl_enabled())
+
+    def test_server_exposes_public_tls_fingerprint_for_pairing_ui(self):
+        server = DashboardServer.__new__(DashboardServer)
+        with (
+            patch("dashboard.server.BASE_DIR", Path("C:/jarvis")),
+            patch("dashboard.server._tls_fingerprint", return_value="AA:BB:CC"),
+        ):
+            self.assertEqual(server.get_tls_fingerprint(), "AA:BB:CC")
+
+    def test_historically_published_certificate_is_marked_compromised(self):
+        self.assertIn(
+            "60cf6eb16c2f234041d03b85e8315d521486463facbbe824b7e0d985a3f1b654",
+            _COMPROMISED_TLS_CERT_FINGERPRINTS,
+        )
+
+    def test_websocket_bearer_token_is_read_from_subprotocol_not_url(self):
+        self.assertEqual(
+            _websocket_token_from_header("jarvis, abc_DEF-123"),
+            "abc_DEF-123",
+        )
+        self.assertEqual(_websocket_token_from_header("other, abc"), "")
+        self.assertEqual(_websocket_token_from_header("jarvis"), "")
+
+    def test_remote_input_limits_are_bounded(self):
+        self.assertEqual(MAX_COMMAND_CHARS, 4000)
+        self.assertEqual(MAX_AUDIO_FRAME_BYTES, 64 * 1024)
+        self.assertEqual(MAX_PENDING_COMMANDS, 50)
+
+    def test_dashboard_client_does_not_put_bearer_tokens_in_urls(self):
+        root = Path(__file__).resolve().parents[1] / "dashboard" / "static"
+        app_html = (root / "app.html").read_text(encoding="utf-8")
+        login_html = (root / "login.html").read_text(encoding="utf-8")
+        self.assertNotIn("?token=", app_html)
+        self.assertIn("['jarvis', _authToken]", app_html)
+        self.assertNotIn("jarvis_device_token", login_html)
+        self.assertIn("credentials: 'same-origin'", login_html)
+
+    def test_persistent_device_credential_uses_secure_httponly_cookie(self):
+        source = (Path(__file__).resolve().parents[1]
+                  / "dashboard" / "server.py").read_text(encoding="utf-8")
+        self.assertIn('httponly=True, secure=True, samesite="strict"', source)
+        self.assertEqual(_DEVICE_TOKEN_TTL_SECONDS, 30 * 24 * 3600)
+
+    def test_tls_is_unavailable_until_both_certificate_files_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            certs = Path(tmp)
+            self.assertFalse(_tls_pair_available(certs))
+            (certs / "jarvis.key").write_text("test key", encoding="utf-8")
+            self.assertFalse(_tls_pair_available(certs))
+            (certs / "jarvis.crt").write_text("test certificate", encoding="utf-8")
+            self.assertTrue(_tls_pair_available(certs))
+            (certs / "jarvis.key").unlink()
+            self.assertFalse(_tls_pair_available(certs))
+
+
+if __name__ == "__main__":
+    unittest.main()

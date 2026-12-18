@@ -6,6 +6,7 @@ import concurrent.futures
 import importlib.util
 import os
 import platform
+import re
 import shutil
 import subprocess
 import threading
@@ -13,7 +14,7 @@ import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
-from core import appidentity, outcome
+from core import appidentity, confirm, outcome
 
 # Importing playwright cost 198 ms at every launch, paid by action discovery
 # whether or not a browser was ever opened. It is the second-largest import in
@@ -1175,6 +1176,17 @@ def _unknown_action(action: str) -> str:
         valid_actions=", ".join(_ACTIONS))
 
 
+_RISKY_BROWSER_INTENT = re.compile(
+    r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|"
+    r"transfer|checkout|order|subscribe|cancel subscription|approve)\b",
+    re.IGNORECASE,
+)
+
+
+def _needs_browser_confirmation(description: str) -> bool:
+    return bool(_RISKY_BROWSER_INTENT.search(str(description or "")))
+
+
 def browser_control(
     parameters:    dict = None,
     response=None,
@@ -1285,7 +1297,17 @@ def browser_control(
                 print(f"[Browser] Could not resume last page ({last}): {e}")
 
         if action == "click":
-            result = sess.run(sess.click(params.get("selector"), params.get("text")))
+            selector, text = params.get("selector"), params.get("text")
+            target = f"{selector or ''} {text or ''}"
+            if _needs_browser_confirmation(target):
+                result = confirm.request(
+                    key=f"browser:click:{target[:80]}",
+                    title="Click a potentially sensitive web control",
+                    detail=f"Target: {target}\n\nThis may submit, send, publish, purchase, or delete something on the website.",
+                    run=lambda s=selector, t=text: sess.run(sess.click(s, t)),
+                )
+            else:
+                result = sess.run(sess.click(selector, text))
         elif action == "type":
             result = sess.run(sess.type_text(
                 params.get("selector"), params.get("text", ""), params.get("clear_first", True)))
@@ -1294,7 +1316,16 @@ def browser_control(
         elif action == "fill_form":
             result = sess.run(sess.fill_form(params.get("fields", {})))
         elif action == "smart_click":
-            result = sess.run(sess.smart_click(params.get("description", "")))
+            description = params.get("description", "")
+            if _needs_browser_confirmation(description):
+                result = confirm.request(
+                    key=f"browser:smart-click:{str(description)[:80]}",
+                    title=f"Click '{str(description)[:60]}'",
+                    detail=f"Target: {description}\n\nThis may submit, send, publish, purchase, or delete something on the website.",
+                    run=lambda d=description: sess.run(sess.smart_click(d)),
+                )
+            else:
+                result = sess.run(sess.smart_click(description))
         elif action == "smart_type":
             result = sess.run(sess.smart_type(params.get("description", ""), params.get("text", "")))
         elif action == "get_text":
@@ -1302,7 +1333,16 @@ def browser_control(
         elif action == "get_url":
             result = sess.run(sess.get_url())
         elif action == "press":
-            result = sess.run(sess.press(params.get("key", "Enter")))
+            key = str(params.get("key", "Enter"))
+            if key.casefold() in ("enter", "return"):
+                result = confirm.request(
+                    key="browser:press-enter",
+                    title="Press Enter in the browser",
+                    detail="The focused page may submit a form, send a message, confirm a purchase, or perform another website action.",
+                    run=lambda k=key: sess.run(sess.press(k)),
+                )
+            else:
+                result = sess.run(sess.press(key))
         elif action == "close_tab":
             result = sess.run(sess.close_tab())
         elif action == "screenshot":
@@ -1321,7 +1361,10 @@ def browser_control(
     except Exception as e:
         result = f"Browser error ({action}): {e}"
 
-    _log(player, result)
+    if action in ("get_text", "get_url"):
+        _log(player, f"{action} completed; response content withheld from terminal logs")
+    else:
+        _log(player, result)
     return result
 
 

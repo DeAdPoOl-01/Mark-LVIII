@@ -10,6 +10,7 @@ try:
 except ImportError:
     _SEND2TRASH = False
 
+from core import confirm
 from core.undo import push_undo
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -664,18 +665,69 @@ def file_controller(
             return list_files(path)
 
         elif action == "create_file":
+            target = (_resolve_path(path) / name) if name else _resolve_path(path)
+            if not _is_safe_path(target):
+                return f"Access denied: {target}"
+            if target.exists():
+                body = params.get("content", "")
+                return confirm.request(
+                    key=f"file-overwrite:{target.resolve()}",
+                    title="Overwrite existing file",
+                    detail=f"Path: {target.resolve()}\n\nExisting contents will be replaced.",
+                    run=lambda p=path, n=name, b=body: create_file(p, name=n, content=b),
+                )
             return create_file(path, name=name, content=params.get("content", ""))
 
         elif action == "create_folder":
             return create_folder(path, name=name)
 
         elif action == "delete":
-            return delete_file(path, name=name)
+            # Deletion is externally visible and may remove irreplaceable data.
+            # Keep it behind the interface-issued human confirmation token.
+            target = (_resolve_path(path) / name) if name else _resolve_path(path)
+            if not _is_safe_path(target):
+                return f"Access denied: {target}"
+            if not target.exists():
+                return f"Not found: {target.name}"
+            return confirm.request(
+                key=f"file-delete:{target.resolve()}",
+                title="Move item to Recycle Bin",
+                detail=f"Path: {target.resolve()}\n\nThe item will be moved to the system Trash/Recycle Bin.",
+                run=lambda p=path, n=name: delete_file(p, name=n),
+            )
 
         elif action == "move":
+            base = _resolve_path(path)
+            src = (base / name) if name else base
+            dst = _resolve_path(params.get("destination", "")) if params.get("destination") else None
+            if dst is not None and dst.is_dir():
+                dst = dst / src.name
+            if dst is not None and dst.exists() and _is_safe_path(src) and _is_safe_path(dst):
+                return confirm.request(
+                    key=f"file-move-overwrite:{dst.resolve()}",
+                    title="Replace destination during file move",
+                    detail=f"Source: {src.resolve()}\nDestination: {dst.resolve()}\n\nAn existing destination may be replaced.",
+                    run=lambda p=path, n=name, d=params.get("destination", ""): move_file(
+                        p, name=n, destination=d
+                    ),
+                )
             return move_file(path, name=name, destination=params.get("destination", ""))
 
         elif action == "copy":
+            base = _resolve_path(path)
+            src = (base / name) if name else base
+            dst = _resolve_path(params.get("destination", "")) if params.get("destination") else None
+            if dst is not None and dst.is_dir():
+                dst = dst / src.name
+            if dst is not None and dst.exists() and _is_safe_path(src) and _is_safe_path(dst):
+                return confirm.request(
+                    key=f"file-copy-overwrite:{dst.resolve()}",
+                    title="Overwrite destination during file copy",
+                    detail=f"Source: {src.resolve()}\nDestination: {dst.resolve()}\n\nThe existing destination file will be replaced.",
+                    run=lambda p=path, n=name, d=params.get("destination", ""): copy_file(
+                        p, name=n, destination=d
+                    ),
+                )
             return copy_file(path, name=name, destination=params.get("destination", ""))
 
         elif action == "rename":
@@ -685,10 +737,24 @@ def file_controller(
             return read_file(path, name=name)
 
         elif action == "write":
+            append = params.get("append", False)
+            target = (_resolve_path(path) / name) if name else _resolve_path(path)
+            if not _is_safe_path(target):
+                return f"Access denied: {target}"
+            if target.exists() and not append:
+                body = params.get("content", "")
+                return confirm.request(
+                    key=f"file-write-overwrite:{target.resolve()}",
+                    title="Replace existing file contents",
+                    detail=f"Path: {target.resolve()}\n\nThe current file contents will be replaced.",
+                    run=lambda p=path, n=name, b=body: write_file(
+                        p, name=n, content=b, append=False
+                    ),
+                )
             return write_file(
                 path, name=name,
                 content=params.get("content", ""),
-                append=params.get("append", False)
+                append=append
             )
 
         elif action == "find":
@@ -709,7 +775,12 @@ def file_controller(
             return get_disk_usage(path)
 
         elif action == "organize_desktop":
-            return organize_desktop()
+            return confirm.request(
+                key="file-organize-desktop",
+                title="Organize Desktop files",
+                detail="Move Desktop items into categorized folders. Existing files are not intentionally deleted.",
+                run=organize_desktop,
+            )
 
         elif action == "info":
             return get_file_info(path, name=name)

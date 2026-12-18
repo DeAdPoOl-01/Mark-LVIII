@@ -53,6 +53,10 @@ STATIC_DIR  = Path(__file__).parent / "static"
 PORT        = 8000      # HTTP, redirects to SECURE_PORT
 SECURE_PORT = 8001      # HTTPS, the dashboard itself
 MAX_UPLOAD_MB = 500
+MAX_COMMAND_CHARS = 4000
+MAX_AUDIO_FRAME_BYTES = 64 * 1024
+MAX_PENDING_COMMANDS = 50
+_DEVICE_TOKEN_TTL_SECONDS = 30 * 24 * 3600
 
 
 def _make_uploads_dir() -> Path:
@@ -576,6 +580,38 @@ def _local_ip() -> str:
     return "127.0.0.1"
 
 
+# SHA-256 fingerprint of a dashboard certificate whose private key was
+# committed to repository history. Never trust or reuse this certificate.
+_COMPROMISED_TLS_CERT_FINGERPRINTS = frozenset({
+    "60cf6eb16c2f234041d03b85e8315d521486463facbbe824b7e0d985a3f1b654",
+})
+
+
+def _websocket_token_from_header(header: str) -> str:
+    """Extract the bearer token offered as the second JARVIS subprotocol."""
+    offered = [item.strip() for item in (header or "").split(",") if item.strip()]
+    if len(offered) >= 2 and offered[0] == "jarvis":
+        return offered[1]
+    return ""
+
+
+def _tls_fingerprint(cert_path: Path) -> str:
+    """Return the public certificate's SHA-256 fingerprint for out-of-band trust."""
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        raw = cert.fingerprint(hashes.SHA256()).hex().upper()
+        return ":".join(raw[i:i + 2] for i in range(0, len(raw), 2))
+    except Exception:
+        return ""
+
+
+def _tls_pair_available(certs_dir: Path) -> bool:
+    """Whether both files required for the HTTPS listener exist."""
+    return (certs_dir / "jarvis.key").is_file() and (certs_dir / "jarvis.crt").is_file()
+
+
 def _ensure_certs() -> bool:
     """
     Make sure config/certs holds a TLS key pair, generating a self-signed one the
@@ -586,15 +622,12 @@ def _ensure_certs() -> bool:
     present a certificate that matches it. Generating locally gives each install
     its own key, costs about a second, and happens exactly once.
 
-    Returns True when a usable pair exists afterwards; False leaves the caller on
-    plain HTTP, which still works — the QR code simply encodes http:// instead.
+    Returns True when a usable pair exists afterwards. False means the
+    remote dashboard must stay stopped; plaintext fallback is not permitted.
     """
     certs = BASE_DIR / "config" / "certs"
     key_p = certs / "jarvis.key"
     crt_p = certs / "jarvis.crt"
-    if key_p.exists() and crt_p.exists():
-        return True
-
     try:
         import datetime
         import ipaddress
@@ -603,9 +636,37 @@ def _ensure_certs() -> bool:
         from cryptography.hazmat.primitives.asymmetric import rsa
         from cryptography.x509.oid import NameOID
     except ImportError:
-        print("[Dashboard] cryptography not installed — serving over plain HTTP.")
-        print("[Dashboard] For HTTPS run:  pip install cryptography")
+        print("[Dashboard] cryptography is required for the secure remote dashboard.")
+        print("[Dashboard] Install it with:  pip install cryptography")
         return False
+
+    # This certificate's private key was committed to the public repository
+    # history in an earlier revision. Treat it as compromised even though the
+    # files were later deleted: removing a file from HEAD does not erase Git
+    # history. Regenerate it locally before enabling remote control.
+    if key_p.exists() and crt_p.exists():
+        try:
+            cert = x509.load_pem_x509_certificate(crt_p.read_bytes())
+            private_key = serialization.load_pem_private_key(
+                key_p.read_bytes(), password=None
+            )
+            cert_public = cert.public_key().public_numbers()
+            key_public = private_key.public_key().public_numbers()
+            if cert_public != key_public:
+                raise ValueError("TLS certificate and private key do not match")
+            fingerprint = cert.fingerprint(hashes.SHA256()).hex()
+            if fingerprint not in _COMPROMISED_TLS_CERT_FINGERPRINTS:
+                return True
+            print("[Dashboard] A previously published TLS certificate was detected; rotating it.")
+        except Exception as exc:
+            print(f"[Dashboard] Existing TLS pair is invalid ({exc}); generating a new one.")
+        # Never continue with an invalid or historically exposed private key.
+        try:
+            key_p.unlink(missing_ok=True)
+            crt_p.unlink(missing_ok=True)
+        except Exception as exc:
+            print(f"[Dashboard] Could not remove the old TLS pair ({exc}).")
+            return False
 
     try:
         certs.mkdir(parents=True, exist_ok=True)
@@ -659,7 +720,7 @@ def _ensure_certs() -> bool:
         print(f"[Dashboard] Generated a self-signed certificate for this machine: {certs}")
         return True
     except Exception as e:
-        print(f"[Dashboard] Certificate generation failed ({e}) — serving over plain HTTP.")
+        print(f"[Dashboard] Certificate generation failed ({e}) — remote dashboard disabled.")
         return False
 
 
@@ -727,7 +788,7 @@ class DashboardServer:
         self._aes_cache:  dict[str, bytes]= {}   # session_key → AES bytes
         self._clients: set[WebSocket]     = set()
         self._history: list[dict]         = []
-        self._command_queue               = asyncio.Queue()
+        self._command_queue               = asyncio.Queue(maxsize=MAX_PENDING_COMMANDS)
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
@@ -753,58 +814,31 @@ class DashboardServer:
 
     @staticmethod
     def _ssl_enabled() -> bool:
-        """Is HTTPS switched on? Off unless the user asked for it.
+        """Return whether this installation has the certificate pair for TLS.
 
-        WHY THE DEFAULT IS PLAIN HTTP, AFTER A RELEASE THAT MADE TLS MANDATORY
-            The certificate has to be self-signed — there is no certificate
-            authority on earth that will vouch for 192.168.1.108 — and a phone
-            treats a self-signed certificate as an attack. Chrome shows a
-            full-page interstitial; a QR scanner that opens links in its own
-            in-app browser often shows nothing at all and offers no way to
-            proceed, because those views deliberately have no "Advanced" button.
-
-            So the practical result of requiring TLS was a dashboard nobody
-            could reach, which is not a more secure product than one they can.
-            The pairing key, the rate limit, the token expiry and the
-            revoke-all-devices fix are all unaffected and all still apply.
-
-            What IS lost over plain HTTP is the AES-GCM layer, because
-            `crypto.subtle` does not exist outside a secure context. The page
-            says so on its own badge rather than pretending, and commands then
-            travel the local network in clear — which is what this dashboard
-            did for every release before this one.
-
-            Turn it on with "dashboard_https": true in config/api_keys.json if
-            the network is one where that matters; the certificate is generated
-            automatically and you will have to accept it once per device.
+        Remote dashboard access is security-sensitive: bearer tokens, voice
+        input and commands must never travel over plaintext HTTP. The setting
+        dashboard_https is intentionally not an opt-out in this security-first
+        build; TLS is required whenever the remote dashboard is available.
         """
-        try:
-            import json as _json
-            with open(BASE_DIR / "config" / "api_keys.json", "r",
-                      encoding="utf-8") as f:
-                if not _json.load(f).get("dashboard_https"):
-                    return False
-        except Exception:
-            return False
-        certs = BASE_DIR / "config" / "certs"
-        return (certs / "jarvis.key").exists() and (certs / "jarvis.crt").exists()
+        return _tls_pair_available(BASE_DIR / "config" / "certs")
 
     def get_url(self) -> str:
-        """The full URL the QR code carries — always with its scheme, so a
-        scanner never has to guess."""
-        if self._ssl_enabled():
-            return f"https://{self._ip}:{SECURE_PORT}"
-        return f"http://{self._ip}:{PORT}"
+        """The HTTPS URL the QR code carries, even while TLS is starting.
+
+        The dashboard never advertises an HTTP command endpoint. If the TLS
+        certificate cannot be prepared, serve() records a clear startup error
+        and leaves the remote dashboard disabled.
+        """
+        return f"https://{self._ip}:{SECURE_PORT}"
 
     def get_manual_url(self) -> str:
-        """What to type into a phone browser by hand.
+        """The explicit HTTPS URL to type into a phone browser."""
+        return f"https://{self._ip}:{SECURE_PORT}"
 
-        Points at the redirect port when TLS is on, because a bare `ip:port`
-        typed into a browser is tried over HTTP — and HTTP against the TLS port
-        looks exactly like the server being switched off. The redirector speaks
-        HTTP, so it answers, and sends the browser on to the secure page.
-        """
-        return f"{self._ip}:{PORT}"
+    def get_tls_fingerprint(self) -> str:
+        """Public SHA-256 certificate fingerprint for phone-side trust verification."""
+        return _tls_fingerprint(BASE_DIR / "config" / "certs" / "jarvis.crt")
 
     def _aes_key(self, session_key: str) -> bytes:
         if session_key not in self._aes_cache:
@@ -865,6 +899,14 @@ class DashboardServer:
             return _valid(req.headers.get("authorization", "")
                           .removeprefix("Bearer ").strip())
 
+        def _websocket_token(websocket: WebSocket) -> str:
+            # Browser WebSocket APIs cannot set Authorization headers. Carry
+            # the bearer token as a negotiated subprotocol instead of a URL
+            # query parameter, where it could be copied into access logs.
+            return _websocket_token_from_header(
+                websocket.headers.get("sec-websocket-protocol", "")
+            )
+
         def _who(req: Request) -> str:
             """The client address a throttle counts against."""
             return (getattr(getattr(req, "client", None), "host", "") or "unknown")
@@ -897,7 +939,16 @@ class DashboardServer:
                               f"{int(wait) + 1} seconds."},
                     status_code=429,
                 )
-            body    = await req.json()
+            try:
+                body = await req.json()
+            except Exception:
+                self._throttle.record_failure(who)
+                return JSONResponse({"ok": False, "error": "Invalid request."},
+                                    status_code=400)
+            if not isinstance(body, dict):
+                self._throttle.record_failure(who)
+                return JSONResponse({"ok": False, "error": "Invalid request."},
+                                    status_code=400)
             entered = str(body.get("pin", "")).strip().upper()
             now     = time.time()
             if entered in self._pending_keys and self._pending_keys[entered] > now:
@@ -940,7 +991,7 @@ class DashboardServer:
             self._tokens[tok] = time.time()
             self._token_keys[tok] = key
             self._aes_key(key)
-            self._device_sessions[dev_tok] = {"session_key": key}
+            self._device_sessions[dev_tok] = {"session_key": key, "issued_at": time.time()}
 
             if self._connect_callback:
                 self._connect_callback()
@@ -948,7 +999,7 @@ class DashboardServer:
                 {"type": "sys", "text": "Remote connection established via QR code."}
             ))
 
-            return HTMLResponse(f"""<!DOCTYPE html>
+            response = HTMLResponse(f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
 <style>
   body{{background:#07090f;color:#dde3ed;font-family:sans-serif;
@@ -959,23 +1010,64 @@ class DashboardServer:
 <script>
   sessionStorage.setItem('jarvis_token','{tok}');
   sessionStorage.setItem('jarvis_key','{key}');
-  localStorage.setItem('jarvis_device_token','{dev_tok}');
   setTimeout(function(){{location.replace('/')}},400);
 </script>
 <p>Connecting to JARVIS…</p>
 </body></html>""")
+            response.set_cookie(
+                "jarvis_device", dev_tok,
+                max_age=_DEVICE_TOKEN_TTL_SECONDS,
+                httponly=True, secure=True, samesite="strict",
+                path="/api/device-login",
+            )
+            return response
 
         @app.post("/api/device-login")
         async def device_login_ep(req: Request):
-            """Return a fresh auth token for a previously paired device token."""
-            try:
-                body = await req.json()
-            except Exception:
-                return JSONResponse({"ok": False}, status_code=400)
-            dev_tok = (body.get("device_token") or "").strip()
-            if not dev_tok or dev_tok not in self._device_sessions:
-                return JSONResponse({"ok": False}, status_code=401)
-            session_key = self._device_sessions[dev_tok]["session_key"]
+            """Rotate a previously paired device token into a fresh session."""
+            who = _who(req)
+            wait = self._throttle.blocked_for(who)
+            if wait > 0:
+                return JSONResponse(
+                    {"ok": False, "error": "Too many attempts. Try again later."},
+                    status_code=429,
+                )
+            # Persistent pairing credential is an HttpOnly, Secure,
+            # SameSite=Strict cookie; page JavaScript cannot read or exfiltrate it.
+            dev_tok = (req.cookies.get("jarvis_device") or "").strip()
+            device = self._device_sessions.get(dev_tok)
+            if not device:
+                self._throttle.record_failure(who)
+                response = JSONResponse({"ok": False}, status_code=401)
+                response.delete_cookie(
+                    "jarvis_device", path="/api/device-login",
+                    secure=True, httponly=True, samesite="strict",
+                )
+                return response
+            issued_at = float(device.get("issued_at", 0))
+            if time.time() - issued_at > _DEVICE_TOKEN_TTL_SECONDS:
+                self._device_sessions.pop(dev_tok, None)
+                self._throttle.record_failure(who)
+                response = JSONResponse(
+                    {"ok": False, "error": "Device pairing expired."},
+                    status_code=401,
+                )
+                response.delete_cookie(
+                    "jarvis_device", path="/api/device-login",
+                    secure=True, httponly=True, samesite="strict",
+                )
+                return response
+
+            self._throttle.clear(who)
+            session_key = device["session_key"]
+            # Device credentials are one-time: rotate on every successful
+            # reconnect so a copied old token cannot be replayed afterwards.
+            self._device_sessions.pop(dev_tok, None)
+            next_device_token = secrets.token_urlsafe(32)
+            self._device_sessions[next_device_token] = {
+                "session_key": session_key,
+                "issued_at": time.time(),
+            }
             tok = secrets.token_urlsafe(32)
             self._tokens[tok] = time.time()
             self._token_keys[tok] = session_key
@@ -985,7 +1077,18 @@ class DashboardServer:
             asyncio.create_task(self.broadcast(
                 {"type": "sys", "text": "Known device reconnected automatically."}
             ))
-            return JSONResponse({"ok": True, "token": tok, "key": session_key})
+            response = JSONResponse({
+                "ok": True,
+                "token": tok,
+                "key": session_key,
+            })
+            response.set_cookie(
+                "jarvis_device", next_device_token,
+                max_age=_DEVICE_TOKEN_TTL_SECONDS,
+                httponly=True, secure=True, samesite="strict",
+                path="/api/device-login",
+            )
+            return response
 
         @app.post("/api/revoke-devices")
         async def revoke_devices(req: Request):
@@ -1010,7 +1113,12 @@ class DashboardServer:
             self._token_keys = {k: v for k, v in self._token_keys.items() if k == mine}
             if keep is not None:
                 self._tokens[mine] = keep
-            return JSONResponse({"ok": True, "revoked": count, "sessions_ended": live})
+            response = JSONResponse({"ok": True, "revoked": count, "sessions_ended": live})
+            response.delete_cookie(
+                "jarvis_device", path="/api/device-login",
+                secure=True, httponly=True, samesite="strict",
+            )
+            return response
 
         @app.post("/api/command")
         async def command(req: Request):
@@ -1026,7 +1134,12 @@ class DashboardServer:
             else:
                 text = (body.get("text") or "").strip()
             if text:
-                await self._command_queue.put(text)
+                if len(text) > MAX_COMMAND_CHARS:
+                    return JSONResponse({"error": "Command is too long."}, status_code=413)
+                try:
+                    self._command_queue.put_nowait(text)
+                except asyncio.QueueFull:
+                    return JSONResponse({"error": "Command queue is busy."}, status_code=429)
                 if self._wake_callback:
                     self._wake_callback()
             return JSONResponse({"ok": True})
@@ -1042,18 +1155,20 @@ class DashboardServer:
         # ── Phone mic real-time audio → Gemini Live ──────────────────────────
 
         @app.websocket("/ws/phone-audio")
-        async def phone_audio_ws(websocket: WebSocket, token: str = ""):
-            tok = token.strip()
+        async def phone_audio_ws(websocket: WebSocket):
+            tok = _websocket_token(websocket)
             if not _valid(tok):
                 await websocket.close(code=4001)
                 return
-            await websocket.accept()
+            await websocket.accept(subprotocol="jarvis")
             asyncio.create_task(self.broadcast(
                 {"type": "sys", "text": "Phone microphone live."}
             ))
             try:
                 while True:
                     data = await websocket.receive_bytes()
+                    if len(data) > MAX_AUDIO_FRAME_BYTES:
+                        continue
                     try:
                         self._phone_audio_queue.put_nowait(
                             {"data": data, "mime_type": "audio/pcm"}
@@ -1144,10 +1259,8 @@ class DashboardServer:
             return JSONResponse({"files": files})
 
         @app.get("/uploads/{filename}")
-        async def download_file(filename: str, token: str = ""):
-            # Auth via query param — browser <a download> can't send custom headers
-            tok = token.strip()
-            if not _valid(tok):
+        async def download_file(filename: str, req: Request):
+            if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             safe = re.sub(r'[/\\]', '', filename)
             path = self._uploads_dir / safe
@@ -1156,12 +1269,12 @@ class DashboardServer:
             return FileResponse(str(path), filename=safe)
 
         @app.websocket("/ws")
-        async def ws_ep(websocket: WebSocket, token: str = ""):
-            tok = token.strip()
+        async def ws_ep(websocket: WebSocket):
+            tok = _websocket_token(websocket)
             if not _valid(tok):
                 await websocket.close(code=4001)
                 return
-            await websocket.accept()
+            await websocket.accept(subprotocol="jarvis")
             self._clients.add(websocket)
             for entry in self._history[-50:]:
                 try:
@@ -1175,7 +1288,14 @@ class DashboardServer:
                         enc = data.get("enc", "")
                         t   = self._decrypt(tok, enc) if enc else (data.get("text") or "").strip()
                         if t:
-                            await self._command_queue.put(t)
+                            if len(t) > MAX_COMMAND_CHARS:
+                                await websocket.send_json({"type": "sys", "text": "Command rejected: input is too long."})
+                                continue
+                            try:
+                                self._command_queue.put_nowait(t)
+                            except asyncio.QueueFull:
+                                await websocket.send_json({"type": "sys", "text": "Command rejected: command queue is busy."})
+                                continue
                             if self._wake_callback:
                                 self._wake_callback()
             except WebSocketDisconnect:
@@ -1235,42 +1355,25 @@ class DashboardServer:
         asyncio.get_running_loop().run_in_executor(
             None, report_network_access, PORT, SECURE_PORT)
 
-        # Only make a certificate if HTTPS was actually asked for. Generating
-        # one nobody uses just leaves a private key on disk.
-        try:
-            import json as _json
-            with open(BASE_DIR / "config" / "api_keys.json", "r",
-                      encoding="utf-8") as f:
-                if _json.load(f).get("dashboard_https"):
-                    _ensure_certs()
-        except Exception:
-            pass
+        # TLS is mandatory for remote control. Never downgrade to plaintext
+        # when certificate generation fails or a user setting requests HTTP.
+        if not _ensure_certs():
+            self._bind_error = (
+                "TLS certificate could not be created; remote dashboard is "
+                "disabled rather than exposing commands over plaintext HTTP.")
+            print(f"[Dashboard] {self._bind_error}")
+            return
 
-        use_ssl  = self._ssl_enabled()
+        use_ssl = self._ssl_enabled()
+        if not use_ssl:
+            self._bind_error = (
+                "TLS certificate pair is missing; remote dashboard is disabled.")
+            print(f"[Dashboard] {self._bind_error}")
+            return
+
         ssl_key  = BASE_DIR / "config" / "certs" / "jarvis.key"
         ssl_cert = BASE_DIR / "config" / "certs" / "jarvis.crt"
-
-        # TLS IS WANTED, BUT NOT AT THE COST OF NOT STARTING.
-        #
-        # An earlier version returned here when certificates could not be made,
-        # on the argument that serving a remote-control channel in clear is a
-        # different product. The argument is right and the behaviour was wrong:
-        # a dashboard that does not start is not more secure, it is absent, and
-        # the user is left with "refused to connect" and nothing to act on.
-        #
-        # So: HTTPS whenever it can be had — which is almost always, since the
-        # certificate is generated locally on first run — and plain HTTP with a
-        # loud, repeated warning when it cannot. The page keeps working either
-        # way; without a secure context it simply cannot encrypt, and it says
-        # so on screen rather than pretending.
-        if use_ssl:
-            asyncio.create_task(self._serve_redirector())
-        else:
-            print("[Dashboard] Plain HTTP on your local network. Commands are "
-                  "not encrypted; the pairing key still gates access.")
-            print('[Dashboard] For HTTPS set "dashboard_https": true in '
-                  'config/api_keys.json (your phone will ask you to trust the '
-                  'certificate once).')
+        asyncio.create_task(self._serve_redirector())
 
         cfg = uvicorn.Config(
             self.app, host="0.0.0.0",

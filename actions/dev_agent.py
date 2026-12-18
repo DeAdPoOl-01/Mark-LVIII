@@ -3,10 +3,14 @@ import sys
 import hashlib
 import json
 import re
+import shlex
+import os
 import shutil
 import threading
 import time
 from pathlib import Path
+
+from core import confirm
 
 
 def get_base_dir():
@@ -266,9 +270,23 @@ def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
     if not dependencies:
         return "No external dependencies."
 
+    # Model-generated requirements are data, not pip command-line options.
+    # Permit ordinary package names and version constraints only; reject URLs,
+    # VCS references, environment markers and option-like strings.
+    allowed = re.compile(
+        r"^[A-Za-z0-9][A-Za-z0-9._-]*"
+        r"(?:\[[A-Za-z0-9._,-]+\])?"
+        r"(?:(?:===|==|~=|!=|>=|<=|>|<)[A-Za-z0-9][A-Za-z0-9.*+!_-]*)?$"
+    )
+    invalid = [str(dep) for dep in dependencies
+               if not isinstance(dep, str) or not allowed.fullmatch(dep.strip())]
+    if invalid:
+        return "Dependency installation blocked: unsupported requirement syntax: " + ", ".join(invalid[:5])
+
     to_install = []
     for dep in dependencies:
-        pkg_name = re.split(r"[>=<!]", dep)[0].strip()
+        dep = dep.strip()
+        pkg_name = re.split(r"[>=<!~]", dep)[0].split("[", 1)[0].strip()
         result = subprocess.run(
             [sys.executable, "-m", "pip", "show", pkg_name],
             capture_output=True, text=True
@@ -319,18 +337,37 @@ def _open_vscode(project_dir: Path) -> bool:
     return False
 
 def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
-    print(f"[DevAgent] 🚀 Running: {run_command}")
+    print(f"[DevAgent] Running: {run_command}")
     try:
-        parts = run_command.split()
-        if parts[0].lower() == "python":
-            parts[0] = sys.executable
+        parts = shlex.split(run_command, posix=(os.name != "nt"))
+        if len(parts) < 2:
+            return "Run blocked: expected an interpreter and a project-relative script."
+        root = project_dir.resolve()
+        requested = parts[1]
+        if requested.startswith(("-", "/")):
+            return "Run blocked: interpreter flags and inline code are not permitted."
+        script = (root / requested).resolve()
+        if not script.is_relative_to(root) or not script.is_file():
+            return "Run blocked: the entry point must be an existing file inside the project folder."
+
+        executable = parts[0].casefold()
+        if executable in ("python", "python3", "python.exe", "python3.exe"):
+            command = [sys.executable, str(script), *parts[2:]]
+        elif executable in ("node", "node.exe"):
+            node = shutil.which("node")
+            if not node:
+                return "Run blocked: Node.js is not installed."
+            command = [node, str(script), *parts[2:]]
+        else:
+            return ("Run blocked: only Python and Node.js project entry points are "
+                    "allowed; shell commands and arbitrary executables are disabled.")
 
         result = subprocess.run(
-            parts,
+            command,
             capture_output=True, text=True,
             encoding="utf-8", errors="replace",
             timeout=timeout,
-            cwd=str(project_dir)
+            cwd=str(root)
         )
 
         stdout = result.stdout.strip()
@@ -1606,13 +1643,29 @@ def dev_agent(
         return _start_improve(folder, description, speak=speak, player=player)
     language     = p.get("language", "python").strip()
     project_name = p.get("project_name", "").strip()
-    timeout      = int(p.get("timeout", 30))
+    timeout      = max(1, min(120, int(p.get("timeout", 30))))
 
     if not description:
         return "Please describe the project you want me to build, sir."
 
-    return _start_build(description, language, project_name, timeout,
-                        speak=speak, player=player)
+    # Building executes model-generated project code and may install
+    # third-party packages. The user must approve that boundary on the HUD.
+    return confirm.request(
+        key="dev-agent:build-and-run",
+        title="Build and run a new project",
+        detail=(
+            f"Project: {project_name or 'name chosen by the planner'}\n"
+            f"Language: {language}\n\n"
+            "JARVIS will create project files, may install third-party dependencies, "
+            "and run the generated entry point under your Windows user account. "
+            "Only Python/Node entry-point execution is allowed; arbitrary shell "
+            "commands are blocked."
+        ),
+        run=lambda: _start_build(
+            description, language, project_name, timeout,
+            speak=speak, player=player,
+        ),
+    )
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────

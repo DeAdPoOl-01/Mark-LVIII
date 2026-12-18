@@ -1027,7 +1027,8 @@ def computer_settings(
     if not action:
         return _suggest(description or raw_action)
 
-    print(f"[Settings] Action: {action}  Value: {value}  OS: {_OS}")
+    safe_value = "[redacted]" if action in ("type_text", "write_on_screen", "type", "write") else value
+    print(f"[Settings] Action: {action}  Value: {safe_value}  OS: {_OS}")
     if player:
         print(f"[Settings] {action}")            # terminal, not the HUD
 
@@ -1097,9 +1098,17 @@ def computer_settings(
             return outcome.failed("computer_settings",
                                   "no text was given to type", wanted=action)
         enter_after = str(params.get("press_enter", "false")).lower() in ("true", "1", "yes")
-        type_text(text, press_enter_after=enter_after)
+        if enter_after:
+            return confirm.request(
+                key="computer-settings:type-and-submit",
+                title="Type and submit text",
+                detail=f"Active window will receive this text and Enter will be pressed:\\n\\n{text}",
+                run=lambda t=text: (type_text(t, press_enter_after=True),
+                                    "Text typed and Enter pressed.")[1],
+            )
+        type_text(text, press_enter_after=False)
         return outcome.done("computer_settings", wanted=action,
-                            typed=text[:60])
+                            typed_chars=len(text))
 
     if action == "press_key":
         key = str(value or params.get("key", "")).strip()
@@ -1107,6 +1116,15 @@ def computer_settings(
             return outcome.failed("computer_settings",
                                   "no key was given to press", wanted=action)
         times = max(1, min(20, _number(params.get("times")) or 1))
+        if key.casefold() in ("enter", "return"):
+            return confirm.request(
+                key="computer-settings:press-enter",
+                title="Press Enter in the active window",
+                detail="The focused application may submit a form, send a message, or confirm a transaction.",
+                run=lambda k=key, n=times: ([
+                    press_key(k) for _ in range(n)
+                ], f"Pressed {k} {n} time(s).")[1],
+            )
         for _ in range(times):
             press_key(key)
         return outcome.done("computer_settings", wanted=action, key=key,

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from core import confirm
+
 
 def _trigger(a: dict) -> dict | None:
     from core.routines import rules as R
@@ -102,8 +104,16 @@ def routines(parameters: dict, player=None) -> str:
                                 when=eng.describe(r), changed=",".join(fields))
 
         if action == "remove":
-            return (outcome.done("routines", removed=rid) if eng.remove(rid)
-                    else outcome.failed("routines", "no routine with that id"))
+            return confirm.request(
+                key=f"routines:remove:{rid}",
+                title="Remove scheduled routine",
+                detail=f"Routine ID: {rid}\n\nThis permanently removes the saved automation rule.",
+                run=lambda routine_id=rid: (
+                    outcome.done("routines", removed=routine_id)
+                    if eng.remove(routine_id)
+                    else outcome.failed("routines", "no routine with that id")
+                ),
+            )
 
         if action == "run_now":
             return outcome.done("routines", id=rid, result=eng.run_now(rid))

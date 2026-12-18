@@ -10,6 +10,7 @@ from pathlib import Path
 from datetime import datetime
 
 from config import get_os, is_windows, is_mac, is_linux
+from core import confirm
 
 _CNW: dict = (
     {"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -813,13 +814,15 @@ def _schedule_windows(hour: int, minute: int) -> str:
     task_name   = "JARVIS_GameUpdater"
     script_path = Path(__file__).resolve()
     subprocess.run(["schtasks", "/Delete", "/TN", task_name, "/F"], capture_output=True, **_CNW)
-    for extra in (["/RL", "HIGHEST", "/RU", "SYSTEM"], []):
-        cmd    = ["schtasks", "/Create", "/TN", task_name,
-                  "/TR", f'"{sys.executable}" "{script_path}" --scheduled',
-                  "/SC", "DAILY", "/ST", f"{hour:02d}:{minute:02d}", "/F", *extra]
-        result = subprocess.run(cmd, capture_output=True, text=True, **_CNW)
-        if result.returncode == 0:
-            return f"Daily game update scheduled at {hour:02d}:{minute:02d}."
+    # Run as the current user. Do not create a SYSTEM/highest-privilege
+    # scheduled task for a convenience game updater.
+    cmd = ["schtasks", "/Create", "/TN", task_name,
+           "/TR", f'"{sys.executable}" "{script_path}" --scheduled',
+           "/SC", "DAILY", "/ST", f"{hour:02d}:{minute:02d}", "/F"]
+    result = subprocess.run(cmd, capture_output=True, text=True, **_CNW)
+    if result.returncode == 0:
+        return f"Daily game update scheduled at {hour:02d}:{minute:02d}."
+    return f"Scheduling failed: {result.stderr.strip()}"
     return f"Scheduling failed: {result.stderr.strip()}"
 
 
@@ -934,7 +937,7 @@ def _get_schedule_status() -> str:
         return "No scheduled game update found."
 
 
-def game_updater(parameters: dict, player=None, speak=None) -> str:
+def game_updater(parameters: dict, player=None, speak=None, _shutdown_confirmed: bool = False, _install_confirmed: bool = False) -> str:
     p         = parameters or {}
     action    = p.get("action",    "update").lower().strip()
     platform  = p.get("platform",  "both").lower().strip()
@@ -946,8 +949,38 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
 
     results = []
 
-    if action == "schedule":        return _schedule_daily_update(hour=hour, minute=minute)
-    if action == "cancel_schedule": return _cancel_scheduled_update()
+    if action == "schedule":
+        if not 0 <= hour <= 23 or not 0 <= minute <= 59:
+            return "Invalid schedule time. Hour must be 0-23 and minute 0-59."
+        return confirm.request(
+            key="game-updater:schedule",
+            title="Schedule automatic game updates",
+            detail=f"Create or replace a daily background task at {hour:02d}:{minute:02d}.",
+            run=lambda h=hour, m=minute: _schedule_daily_update(hour=h, minute=m),
+        )
+    if action == "cancel_schedule":
+        return confirm.request(
+            key="game-updater:cancel-schedule",
+            title="Cancel scheduled game updates",
+            detail="Remove the JARVIS_GameUpdater background task from this computer.",
+            run=_cancel_scheduled_update,
+        )
+    if action in ("install", "update") and not _install_confirmed:
+        shutdown_note = (
+            "\n\nAfter downloads finish, JARVIS will shut down this computer automatically."
+            if shutdown else ""
+        )
+        return confirm.request(
+            key="game-updater:install-update",
+            title="Install or update game files",
+            detail=(f"Action: {action}\nPlatform: {platform}\nGame: {game_name or 'all games'}"
+                    "\n\nJARVIS will download or modify game files through the selected launcher."
+                    f"{shutdown_note}"),
+            run=lambda params=dict(p): game_updater(
+                params, player=player, speak=speak,
+                _shutdown_confirmed=True, _install_confirmed=True,
+            ),
+        )
     if action == "schedule_status": return _get_schedule_status()
 
     if action == "list":

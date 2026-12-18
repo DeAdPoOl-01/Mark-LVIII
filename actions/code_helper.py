@@ -5,6 +5,8 @@ import re
 import time
 from pathlib import Path
 
+from core import confirm
+
 
 def get_base_dir():
     if getattr(sys, "frozen", False):
@@ -550,16 +552,37 @@ def code_helper(
     file_path   = p.get("file_path", "").strip()
     code        = p.get("code", "").strip()
     args        = p.get("args", [])
-    timeout     = int(p.get("timeout", 30))
+    timeout     = max(1, min(120, int(p.get("timeout", 30))))
 
     if action == "auto":
         action = _detect_intent(description, file_path, code)
         print(f"[Code] 🤖 Auto-detected: {action}")
 
     if action == "write":
+        target = _resolve_save_path(output_path, language)
+        if not target.resolve().is_relative_to(Path.home().resolve()):
+            return "Write blocked: code output must stay inside your user profile."
+        if target.exists():
+            return confirm.request(
+                key=f"code-helper:overwrite:{target.resolve()}",
+                title="Overwrite existing code file",
+                detail=f"File: {target.resolve()}\n\nThe existing file will be replaced with newly generated code.",
+                run=lambda: _write_action(description, language, output_path, player),
+            )
         return _write_action(description, language, output_path, player)
 
     elif action == "edit":
+        target = Path(file_path).expanduser() if file_path else None
+        if target is not None and target.exists():
+            target = target.resolve()
+            if not target.is_relative_to(Path.home().resolve()):
+                return "Edit blocked: code changes must stay inside your user profile."
+            return confirm.request(
+                key=f"code-helper:edit:{target}",
+                title="Modify existing code file",
+                detail=f"File: {target}\n\nJARVIS will replace this file's contents with the edited version.",
+                run=lambda: _edit_action(file_path, description or p.get("instruction", ""), player),
+            )
         return _edit_action(
             file_path,
             description or p.get("instruction", ""),
@@ -570,12 +593,35 @@ def code_helper(
         return _explain_action(file_path, code, player)
 
     elif action == "run":
-        return _run_action(file_path, args, timeout, player)
+        return confirm.request(
+            key=f"code-helper:run:{Path(file_path).name}",
+            title="Run a code file",
+            detail=(f"File: {file_path}\n\nJARVIS will execute this file with its language interpreter "
+                    "under your Windows user account. It may access files, the network, or system resources."),
+            run=lambda: _run_action(file_path, args, timeout, player),
+        )
 
     elif action == "build":
-        return _build(description, language, output_path, args, timeout, speak, player)
+        return confirm.request(
+            key=f"code-helper:build:{Path(output_path).name if output_path else 'generated-code'}",
+            title="Generate and execute code",
+            detail=(f"Language: {language or 'python'}\nOutput: {output_path or 'default output path'}"
+                    "\n\nJARVIS will generate a file, execute it, and may rewrite it while fixing errors."),
+            run=lambda: _build(description, language, output_path, args, timeout, speak, player),
+        )
 
     elif action == "optimize":
+        target = Path(file_path).expanduser() if file_path else _resolve_save_path(output_path, language)
+        if target.exists():
+            target = target.resolve()
+            if not target.is_relative_to(Path.home().resolve()):
+                return "Optimize blocked: code changes must stay inside your user profile."
+            return confirm.request(
+                key=f"code-helper:optimize:{target}",
+                title="Replace code with optimized version",
+                detail=f"File: {target}\n\nJARVIS will replace the current code with an optimized version.",
+                run=lambda: _optimize_action(file_path, code, language, output_path, player),
+            )
         return _optimize_action(file_path, code, language, output_path, player)
 
     elif action == "screen_debug":
