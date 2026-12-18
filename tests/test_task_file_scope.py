@@ -1,0 +1,68 @@
+"""Background file processing stays inside its own task workspace."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from core.tasks.tools import TaskTools
+
+
+class TaskFileScopeTests(unittest.TestCase):
+    def _task(self, root):
+        task = TaskTools(root, ["file_processor"], log=lambda *_: None)
+        return task
+
+    def test_relative_file_path_is_resolved_inside_task_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "task"
+            root.mkdir()
+            captured = {}
+
+            def handler(parameters):
+                captured.update(parameters)
+                return "processed"
+
+            task = self._task(root)
+            with patch.object(task, "_action", return_value={"handler": handler}):
+                result = task.execute("file_processor", {
+                    "file_path": "inputs/report.txt",
+                    "action": "summarize",
+                })
+            self.assertEqual(result, "processed")
+            self.assertEqual(
+                Path(captured["file_path"]),
+                (root / "inputs" / "report.txt").resolve(),
+            )
+
+    def test_absolute_path_outside_task_folder_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "task"
+            root.mkdir()
+            outside = Path(tmp) / "private.txt"
+            outside.write_text("private", encoding="utf-8")
+            task = self._task(root)
+            with patch.object(task, "_action") as action:
+                result = task.execute("file_processor", {
+                    "file_path": str(outside),
+                    "action": "summarize",
+                })
+            self.assertIn("outside this task's folder", result)
+            action.assert_not_called()
+
+    def test_background_agent_cannot_run_uploaded_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "task"
+            root.mkdir()
+            task = self._task(root)
+            with patch.object(task, "_action") as action:
+                result = task.execute("file_processor", {
+                    "file_path": "inputs/script.py",
+                    "action": "run",
+                })
+            self.assertIn("not available to background tasks", result)
+            action.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
