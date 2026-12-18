@@ -650,7 +650,7 @@ def computer_control(
             )
 
         if action == "copy":
-            return _clipboard_get()
+            return outcome.untrusted("clipboard", _clipboard_get())
 
         if action == "paste":
             return _clipboard_paste(params.get("text", ""))
@@ -710,7 +710,7 @@ def computer_control(
             if not value:
                 value = _random_data(field)
                 print(f"[ComputerControl] ⚠️ No '{field}' in memory, using random: {value}")
-            return value
+            return outcome.untrusted("user-profile", value)
 
         return f"Unknown action: '{action}'"
 
