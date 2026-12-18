@@ -87,10 +87,6 @@ _SECRET_STORE_NAME_RE = re.compile(
     r"auth\.json|cookies(\.sqlite)?|login data|web data|local state|logins\.json|key4\.db|cert9\.db)$",
     re.IGNORECASE,
 )
-|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.*\.(pem|key|p12|pfx|keystore|jks)|"
-    r".*(secret|credential|password|passwd|token|api[_-]?keys?).*"
-    r"\.(json|ya?ml|toml|ini|cfg|conf|txt|env|properties|xml))$",
-    re.IGNORECASE)
 
 
 def _ignore_patterns(folder: Path) -> list[str]:
