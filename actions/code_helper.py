@@ -659,7 +659,7 @@ def code_helper(
             return confirm.request(
                 key=f"code-helper:edit:{target}",
                 title="Modify existing code file",
-                detail=f"File: {target}\n\nJARVIS will replace this file's contents with the edited version.",
+                detail=f"File: {target}\n\nJARVIS will send this file's contents to the configured AI provider, then replace it with the edited version.",
                 run=lambda: _edit_action(file_path, description or p.get("instruction", ""), player),
             )
         return _edit_action(
@@ -669,6 +669,20 @@ def code_helper(
         )
 
     elif action == "explain":
+        if file_path:
+            target = Path(file_path).expanduser().resolve()
+            if not target.is_relative_to(Path.home().resolve()):
+                return "Explain blocked: source files must be inside your user profile."
+            return confirm.request(
+                key=f"code-helper:explain:{target}",
+                title="Send a source file to AI for explanation",
+                detail=(
+                    f"File: {target}\n\n"
+                    "JARVIS will read this file and send its contents to the configured AI provider. "
+                    "Review it first if it contains proprietary or confidential code."
+                ),
+                run=lambda: _explain_action(file_path, code, player),
+            )
         return _explain_action(file_path, code, player)
 
     elif action == "run":
@@ -698,7 +712,7 @@ def code_helper(
             return confirm.request(
                 key=f"code-helper:optimize:{target}",
                 title="Replace code with optimized version",
-                detail=f"File: {target}\n\nJARVIS will replace the current code with an optimized version.",
+                detail=f"File: {target}\n\nJARVIS will send this file's contents to the configured AI provider, then replace it with an optimized version.",
                 run=lambda: _optimize_action(file_path, code, language, output_path, player),
             )
         return _optimize_action(file_path, code, language, output_path, player)
