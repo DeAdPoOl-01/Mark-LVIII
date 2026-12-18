@@ -105,6 +105,8 @@ class ComputerControlGateTests(unittest.TestCase):
         self.assertTrue(control._needs_ui_confirmation("Save changes"))
         self.assertTrue(control._needs_ui_confirmation("Установить приложение"))
         self.assertTrue(control._needs_ui_confirmation("Сохранить изменения"))
+        self.assertTrue(control._needs_ui_confirmation("Upload file"))
+        self.assertTrue(control._needs_ui_confirmation("Share document"))
         self.assertTrue(control._needs_ui_confirmation("кнопка"))
         self.assertTrue(control._needs_ui_confirmation("OK"))
         self.assertTrue(control._needs_ui_confirmation("Да"))
