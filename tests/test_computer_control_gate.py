@@ -48,6 +48,8 @@ class ComputerControlGateTests(unittest.TestCase):
         self.assertTrue(control._needs_ui_confirmation("Отправить сообщение"))
         self.assertTrue(control._needs_ui_confirmation("To'lovni tasdiqlash"))
         self.assertTrue(control._needs_ui_confirmation("кнопка"))
+        self.assertTrue(control._needs_ui_confirmation("OK"))
+        self.assertTrue(control._needs_ui_confirmation("Да"))
         self.assertFalse(control._needs_ui_confirmation("Settings"))
 
     def test_typed_text_is_not_written_to_terminal_logs_or_result(self):
