@@ -13,6 +13,7 @@ import threading
 import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
+from urllib.parse import urlsplit
 
 from core import appidentity, confirm, outcome
 
@@ -85,27 +86,39 @@ def _load_playwright() -> None:
 _OS = platform.system()   # "Windows" | "Darwin" | "Linux"
 
 def _normalize_url(url: str) -> str:
-    """
-    Bare words like "instagram" → "https://instagram.com"
-    Domains like "instagram.com" → "https://instagram.com"
-    Full URLs pass through unchanged.
-    """
-    url = url.strip()
-    # Trailing sentence punctuation is never part of an address, and it arrives
-    # more often than anyone would guess: a name lifted out of a sentence brings
-    # the full stop with it, and youtube.com/@name./videos opens an error page
-    # that looks like a page. Stripping it costs nothing and is true of every
-    # site in every language.
-    url = url.rstrip(".,;:!?'\"")
-    if not url:
-        return "about:blank"
-    if "://" in url:
-        return url
-    # No dot at all → assume .com  (e.g. "instagram" → "instagram.com")
-    if "." not in url:
-        url = url + ".com"
-    return "https://" + url
+    """Normalize a web address and reject non-web URL schemes.
 
+    Browser automation runs with the user's real profile in some workflows;
+    allowing file:, javascript:, data: or browser-internal schemes would cross
+    the intended web-navigation boundary.
+    """
+    url = str(url or "").strip()
+    url = url.rstrip(".,;:!?'"")
+    if not url or url.casefold() == "about:blank":
+        return "about:blank"
+
+    if "://" not in url:
+        host = url.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        if "." not in host and host.casefold() != "localhost" and not host.startswith("["):
+            url = url + ".com"
+        url = "https://" + url
+
+    try:
+        parsed = urlsplit(url)
+        # Accessing .port also validates malformed and out-of-range ports.
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid web address.") from exc
+
+    if parsed.scheme.casefold() not in ("http", "https"):
+        raise ValueError("Only http:// and https:// web addresses are allowed.")
+    if not parsed.hostname or not parsed.netloc:
+        raise ValueError("The web address must include a valid host.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Web addresses containing embedded credentials are not allowed.")
+    if any(ord(ch) < 32 or ch.isspace() for ch in url):
+        raise ValueError("Web addresses cannot contain whitespace or control characters.")
+    return url
 
 def _user_agent() -> str:
     if _OS == "Windows":
@@ -1243,6 +1256,15 @@ def browser_control(
     # opens here. The only exception: if an automation flow is already running,
     # navigation continues in that window (so multi-step tasks aren't split).
     if action in ("go_to", "search", "new_tab"):
+        if action in ("go_to", "new_tab") and str(params.get("url") or "").strip():
+            try:
+                params = dict(params)
+                params["url"] = _normalize_url(params["url"])
+            except ValueError as exc:
+                result = outcome.failed("browser_control", str(exc))
+                _log(player, result)
+                return result
+
         if _registry.has(browser):
             sess = _registry.get(browser)
             try:
