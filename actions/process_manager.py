@@ -6,7 +6,7 @@ import json
 import os
 import psutil
 
-from core import confirm
+from core import confirm, outcome
 
 _PROTECTED_NAMES = {
     "system", "system idle process", "registry", "smss.exe", "csrss.exe",
@@ -95,7 +95,10 @@ def process_manager(parameters: dict, player=None, speak=None) -> str:
     if action == "list":
         limit = p.get("limit", 20)
         try:
-            return json.dumps({"processes": _snapshot(limit)}, ensure_ascii=False, indent=2)
+            return outcome.untrusted(
+                "process-list",
+                json.dumps({"processes": _snapshot(limit)}, ensure_ascii=False, indent=2),
+            )
         except Exception as exc:
             return f"Process listing failed: {exc}"
 
