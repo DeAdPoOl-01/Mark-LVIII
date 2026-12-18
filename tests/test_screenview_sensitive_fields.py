@@ -118,7 +118,7 @@ class ScreenviewSensitiveFieldTests(unittest.TestCase):
         self.assertIn("confirmation-gated", result.error)
 
     def test_screenact_rejects_direct_enter_and_destructive_shortcuts(self):
-        for shortcut in ("enter", "delete", "alt+f4", "ctrl+w", "win+r", "ctrl+alt+t"):
+        for shortcut in ("enter", "delete", "alt+f4", "ctrl+w", "win+r", "ctrl+alt+t", "ctrl+s", "ctrl+v"):
             with self.subTest(shortcut=shortcut):
                 with (
                     patch.object(screenact, "available", return_value=(True, "")),
