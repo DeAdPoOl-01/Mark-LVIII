@@ -72,7 +72,10 @@ def read_json(path: Path, default):
 
 class TaskStore:
     def __init__(self, root: Path):
-        self.root = Path(root).expanduser().resolve()
+        requested_root = Path(root).expanduser().absolute()
+        if requested_root.is_symlink() or requested_root.parent.is_symlink():
+            raise ValueError("task store root cannot be a symbolic link")
+        self.root = requested_root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._tasks: dict[str, dict] = {}
