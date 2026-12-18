@@ -386,6 +386,8 @@ Updated code:"""
         return f"Could not edit code: {e}"
 
     status = _save_file(Path(file_path), edited)
+    if not status.startswith("Saved to:"):
+        return f"Could not safely save edited code: {status}"
     print(f"[Code] ✅ Edited: {file_path}")
     return f"File edited. {status}\n\nPreview:\n{_preview(edited)}"
 
@@ -473,6 +475,8 @@ Optimized code:"""
         save_path = _resolve_save_path(output_path, lang)
 
     status = _save_file(save_path, optimized)
+    if not status.startswith("Saved to:"):
+        return f"Could not safely save optimized code: {status}"
     print(f"[Code] ✅ Optimized: {save_path}")
 
     original_lines  = len(code.splitlines())
