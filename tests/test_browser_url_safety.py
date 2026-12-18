@@ -55,6 +55,8 @@ class BrowserUrlSafetyTests(unittest.TestCase):
     def test_generic_browser_targets_are_ambiguous(self):
         self.assertTrue(browser_control._needs_browser_confirmation("button"))
         self.assertTrue(browser_control._needs_browser_confirmation("Кнопка"))
+        self.assertTrue(browser_control._needs_browser_confirmation("OK"))
+        self.assertTrue(browser_control._needs_browser_confirmation("Да"))
         self.assertFalse(browser_control._needs_browser_confirmation("Settings"))
 
     def test_selector_only_browser_click_requires_confirmation(self):
