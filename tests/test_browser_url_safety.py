@@ -59,6 +59,55 @@ class BrowserUrlSafetyTests(unittest.TestCase):
         self.assertTrue(browser_control._needs_browser_confirmation("Да"))
         self.assertFalse(browser_control._needs_browser_confirmation("Settings"))
 
+    def test_sensitive_browser_fields_are_classified(self):
+        for target in ("password", "OTP code", "CVV", "tasdiqlash kodi"):
+            with self.subTest(target=target):
+                self.assertTrue(browser_control._is_sensitive_browser_target(target))
+        self.assertFalse(browser_control._is_sensitive_browser_target("search box"))
+
+    def test_sensitive_browser_typing_requires_confirmation_and_redacts_value(self):
+        session = SimpleNamespace(
+            run=lambda operation: operation,
+            type_text=lambda *args: "typed",
+        )
+        with (
+            patch.object(browser_control._registry, "get", return_value=session),
+            patch.object(browser_control._registry, "pop_native_url", return_value=None),
+            patch.object(browser_control.confirm, "request", return_value="pending") as gate,
+        ):
+            result = browser_control.browser_control({
+                "action": "type",
+                "selector": "input[name=password]",
+                "text": "do-not-display-this",
+            })
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertNotIn("do-not-display-this", gate.call_args.kwargs["detail"])
+
+    def test_fill_form_requires_confirmation_before_any_field_is_touched(self):
+        session = SimpleNamespace(
+            run=lambda operation: operation,
+            fill_form=lambda fields: "filled",
+        )
+        with (
+            patch.object(browser_control._registry, "get", return_value=session),
+            patch.object(browser_control._registry, "pop_native_url", return_value=None),
+            patch.object(browser_control.confirm, "request", return_value="pending") as gate,
+        ):
+            result = browser_control.browser_control({
+                "action": "fill_form",
+                "fields": {
+                    "input[name=email]": "user@example.com",
+                    "input[name=password]": "sensitive-value",
+                },
+            })
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        detail = gate.call_args.kwargs["detail"]
+        self.assertIn("user@example.com", detail)
+        self.assertIn("[redacted]", detail)
+        self.assertNotIn("sensitive-value", detail)
+
     def test_selector_only_browser_click_requires_confirmation(self):
         session = SimpleNamespace(
             run=lambda operation: operation,
