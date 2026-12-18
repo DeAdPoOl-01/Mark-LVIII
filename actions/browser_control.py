@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import shutil
+import secrets
 import subprocess
 import threading
 import webbrowser
@@ -633,6 +634,51 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
             "no browser on this system could be opened", url=url)
 
 
+def _safe_browser_screenshot_path(path: str | None = None) -> Path:
+    """Confine browser screenshots to the user profile and reject symlinks."""
+    home = Path.home().resolve()
+    if path:
+        candidate = Path(path).expanduser()
+        if not candidate.is_absolute():
+            candidate = Path.home() / "Desktop" / candidate
+    else:
+        candidate = Path.home() / "Desktop" / f"jarvis_screenshot_{secrets.token_hex(8)}.png"
+    candidate = candidate.absolute()
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(home):
+        raise PermissionError("browser screenshots must be saved inside the user profile")
+
+    cursor = candidate
+    while True:
+        if cursor.is_symlink():
+            raise PermissionError("browser screenshot paths cannot traverse symbolic links")
+        try:
+            if cursor.resolve() == home:
+                break
+        except OSError as exc:
+            raise PermissionError("browser screenshot path could not be resolved safely") from exc
+        parent = cursor.parent
+        if parent == cursor:
+            break
+        cursor = parent
+    return resolved
+
+
+def _needs_browser_key_confirmation(key: str) -> bool:
+    raw = str(key or "").strip().casefold().replace("control", "ctrl")
+    parts = {part for part in re.split(r"[+\s]+", raw) if part}
+    risky = (
+        {"ctrl", "w"}, {"ctrl", "q"}, {"alt", "f4"},
+        {"ctrl", "shift", "w"}, {"ctrl", "shift", "delete"},
+        {"shift", "delete"}, {"ctrl", "enter"}, {"ctrl", "shift", "enter"},
+        {"ctrl", "s"}, {"ctrl", "shift", "s"}, {"ctrl", "v"},
+    )
+    return (
+        bool(parts & {"enter", "return", "delete"})
+        or any(parts == combo for combo in risky)
+    )
+
+
 class _BrowserSession:
     """
     A full session for one browser instance.
@@ -1056,11 +1102,15 @@ class _BrowserSession:
             return "Tab closed."
         return "No active tab to close."
 
-    async def screenshot(self, path: str = None) -> str:
+    async def screenshot(self, path: str = None, overwrite: bool = False) -> str:
         page = await self._get_page()
         try:
-            save_path = path or str(Path.home() / "Desktop" / "jarvis_screenshot.png")
-            await page.screenshot(path=save_path, full_page=False)
+            save_path = _safe_browser_screenshot_path(path)
+            if save_path.exists() and not overwrite:
+                raise FileExistsError(
+                    "Screenshot destination already exists; explicit overwrite approval is required."
+                )
+            await page.screenshot(path=str(save_path), full_page=False)
             return f"Screenshot saved: {save_path}"
         except Exception as e:
             return f"Screenshot error: {e}"
@@ -1487,11 +1537,15 @@ def browser_control(
             result = sess.run(sess.get_url())
         elif action == "press":
             key = str(params.get("key", "Enter"))
-            if key.casefold() in ("enter", "return"):
+            if _needs_browser_key_confirmation(key):
                 result = confirm.request(
-                    key="browser:press-enter",
-                    title="Press Enter in the browser",
-                    detail="The focused page may submit a form, send a message, confirm a purchase, or perform another website action.",
+                    key=f"browser:press:{key.casefold()[:80]}",
+                    title=f"Press potentially destructive browser shortcut: {key}",
+                    detail=(
+                        f"Key or shortcut: {key}\n"
+                        "This may submit a page, paste clipboard content, delete data, save a file, "
+                        "or close a browser tab."
+                    ),
                     run=lambda k=key: sess.run(sess.press(k)),
                 )
             else:
@@ -1499,7 +1553,19 @@ def browser_control(
         elif action == "close_tab":
             result = sess.run(sess.close_tab())
         elif action == "screenshot":
-            result = sess.run(sess.screenshot(params.get("path")))
+            try:
+                save_path = _safe_browser_screenshot_path(params.get("path"))
+                if save_path.exists():
+                    result = confirm.request(
+                        key=f"browser:screenshot-overwrite:{save_path}",
+                        title="Overwrite an existing browser screenshot",
+                        detail=f"Destination: {save_path}\nThe existing file will be replaced by a new screenshot.",
+                        run=lambda p=str(save_path): sess.run(sess.screenshot(p, overwrite=True)),
+                    )
+                else:
+                    result = sess.run(sess.screenshot(str(save_path), overwrite=False))
+            except (OSError, ValueError) as exc:
+                result = outcome.failed("browser_control", f"Screenshot path refused: {exc}")
         elif action == "back":
             result = sess.run(sess.back())
         elif action == "forward":
