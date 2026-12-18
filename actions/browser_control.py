@@ -1205,7 +1205,18 @@ _RISKY_BROWSER_INTENT = re.compile(
 
 
 def _needs_browser_confirmation(description: str) -> bool:
-    return bool(_RISKY_BROWSER_INTENT.search(str(description or "")))
+    raw = str(description or "").strip().casefold()
+    if _RISKY_BROWSER_INTENT.search(raw):
+        return True
+    words = re.findall(r"[^\W_]+", raw, flags=re.UNICODE)
+    generic = {
+        "button", "link", "control", "element", "item", "click", "press",
+        "кнопка", "кнопку", "ссылка", "ссылку", "элемент", "нажать",
+        "tugma", "havola", "element", "bosish",
+    }
+    # An absent or generic target is not enough context to classify a click
+    # as harmless. Ask the human rather than guessing which control was meant.
+    return not words or all(word in generic or word.isdigit() for word in words)
 
 
 def browser_control(
@@ -1329,7 +1340,7 @@ def browser_control(
         if action == "click":
             selector, text = params.get("selector"), params.get("text")
             target = f"{selector or ''} {text or ''}"
-            if _needs_browser_confirmation(target):
+            if _needs_browser_confirmation(target) or not str(text or "").strip():
                 result = confirm.request(
                     key=f"browser:click:{target[:80]}",
                     title="Click a potentially sensitive web control",
