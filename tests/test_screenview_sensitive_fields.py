@@ -9,7 +9,7 @@ from core import screenact, screenview
 
 class _Info:
     def __init__(self, name="Card number", automation_id="", value="4111111111111111",
-                 password=False, help_text=""):
+                 password=False, help_text="", focused=False):
         self.rectangle = SimpleNamespace(left=10, top=10, right=210, bottom=50)
         self.visible = True
         self.name = name
@@ -17,6 +17,7 @@ class _Info:
         self.enabled = True
         self.automation_id = automation_id
         self.help_text = help_text
+        self.has_keyboard_focus = focused
         self.rich_text = value
         self.element = SimpleNamespace(CurrentIsPassword=password)
 
@@ -56,6 +57,12 @@ class ScreenviewSensitiveFieldTests(unittest.TestCase):
         self.assertIsNotNone(element)
         self.assertTrue(element.protected)
         self.assertEqual(element.value, "")
+
+    def test_uia_keyboard_focus_is_preserved_for_active_field_checks(self):
+        info = _Info(name="Search", automation_id="search-box", value="cats", focused=True)
+        element = screenview._element_from_uia(info, eid=6, depth=1, scale=1.0)
+        self.assertIsNotNone(element)
+        self.assertTrue(element.focused)
 
     def test_ordinary_edit_field_value_remains_available(self):
         info = _Info(name="Search", automation_id="search-box", value="cats")
