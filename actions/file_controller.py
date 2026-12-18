@@ -405,7 +405,7 @@ def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
         if not target.is_file():
             return f"Not a file: {target.name}"
 
-                from core.sensitive_files import sensitive_file_reason
+        from core.sensitive_files import sensitive_file_reason
         reason = sensitive_file_reason(target)
         if reason:
             return f"Read blocked: this file is protected ({reason})."
