@@ -1343,7 +1343,7 @@ def _test_and_fix(folder: Path, written: dict[str, str], changes: list,
             if why:
                 _log(player, f"Kept the previous {rel}: {why}.")
                 continue
-            (folder / rel).write_text(new, encoding="utf-8", newline="")
+            _project_file_path(folder, rel).write_text(new, encoding="utf-8", newline="")
             written[rel] = new
             _update(file=rel, file_state="done")
     return problems
@@ -1420,7 +1420,7 @@ def _improve_folder(folder: Path, instruction: str, player=None) -> str:
             continue
         if any(x["path"] == rel for x in changes):
             continue
-        action = "edit" if (folder / rel).exists() else "create"
+        action = "edit" if _project_file_path(folder, rel).exists() else "create"
         if action == "edit" and rel not in texts:
             _log(player, f"Skipped {rel}: not a text file I can edit safely.")
             continue
@@ -1452,7 +1452,7 @@ def _improve_folder(folder: Path, instruction: str, player=None) -> str:
 
     for c in changes:
         rel = c["path"]
-        target = folder / rel
+        target = _project_file_path(folder, rel)
         current = texts.get(rel, "")
         _update(file=rel, file_state="writing")
         _log(player, f"Writing {rel}…")
@@ -1508,7 +1508,7 @@ def _improve_folder(folder: Path, instruction: str, player=None) -> str:
         if why:
             _log(player, f"Kept the previous {rel} — {why}.")
         else:
-            (folder / rel).write_text(new, encoding="utf-8", newline="")
+            _project_file_path(folder, rel).write_text(new, encoding="utf-8", newline="")
             written[rel] = new
         _update(file=rel, file_state="done")
     if not mismatched:
@@ -1533,7 +1533,7 @@ def _improve_folder(folder: Path, instruction: str, player=None) -> str:
             if why:
                 _log(player, f"Kept the previous {rel} — {why}.")
             else:
-                (folder / rel).write_text(new, encoding="utf-8", newline="")
+                _project_file_path(folder, rel).write_text(new, encoding="utf-8", newline="")
                 written[rel] = new
             _update(file=rel, file_state="done")
     still_broken = [rel for rel, text in written.items() if _syntax_error(rel, text)]
@@ -1546,16 +1546,24 @@ def _improve_folder(folder: Path, instruction: str, player=None) -> str:
                             baseline=baseline)
 
     def restore() -> str:
+        failures = []
         for rel in edited:
             try:
-                shutil.copy2(backup / rel, folder / rel)
-            except OSError:
-                pass
+                source = _project_file_path(folder, f"{_BACKUP_DIR}/{stamp}/{rel}")
+                target = _project_file_path(folder, rel)
+                shutil.copy2(source, target)
+            except (OSError, ValueError) as exc:
+                failures.append(f"{rel}: {type(exc).__name__}")
         for rel in created:
             try:
-                (folder / rel).unlink()
-            except OSError:
+                _project_file_path(folder, rel).unlink()
+            except FileNotFoundError:
                 pass
+            except (OSError, ValueError) as exc:
+                failures.append(f"{rel}: {type(exc).__name__}")
+        if failures:
+            return ("Undo was incomplete; these paths could not be restored safely: "
+                    + ", ".join(failures[:8]))
         return f"Put '{folder.name}' back as it was before the change."
 
     try:
