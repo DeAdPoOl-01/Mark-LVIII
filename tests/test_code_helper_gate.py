@@ -9,6 +9,26 @@ from actions import code_helper
 
 
 class CodeHelperExecutionGateTests(unittest.TestCase):
+    def test_read_refuses_secret_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            secret = root / "api_keys.json"
+            secret.write_text('{"api_key":"do-not-disclose"}', encoding="utf-8")
+            with patch.object(code_helper.Path, "home", return_value=root):
+                content, error = code_helper._read_file(str(secret))
+            self.assertEqual(content, "")
+            self.assertIn("protected", error.lower())
+            self.assertNotIn("do-not-disclose", error)
+
+    def test_read_refuses_files_outside_user_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "source.py"
+            outside.write_text("print('private')", encoding="utf-8")
+            with patch.object(code_helper.Path, "home", return_value=Path(tmp) / "other-home"):
+                content, error = code_helper._read_file(str(outside))
+            self.assertEqual(content, "")
+            self.assertIn("outside your user profile", error.lower())
+
     def test_run_requires_confirmation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "script.py"
