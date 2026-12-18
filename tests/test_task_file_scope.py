@@ -77,6 +77,46 @@ class TaskFileScopeTests(unittest.TestCase):
             self.assertIn("outside this task's folder", result)
             action.assert_not_called()
 
+    def test_background_archive_extraction_destination_is_confined(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "task"
+            root.mkdir()
+            captured = {}
+
+            def handler(parameters):
+                captured.update(parameters)
+                return "extracted"
+
+            task = self._task(root)
+            with patch.object(task, "_action", return_value={"handler": handler}):
+                result = task.execute("file_processor", {
+                    "file_path": "inputs/archive.zip",
+                    "action": "extract",
+                    "destination": "results/unpacked",
+                })
+            self.assertIn("extracted", result)
+            self.assertEqual(
+                Path(captured["destination"]),
+                (root / "results" / "unpacked").resolve(),
+            )
+
+    def test_background_archive_cannot_extract_outside_task_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "task"
+            root.mkdir()
+            outside = base / "outside"
+            task = self._task(root)
+            with patch.object(task, "_action") as action:
+                result = task.execute("file_processor", {
+                    "file_path": "inputs/archive.zip",
+                    "action": "extract",
+                    "destination": str(outside),
+                })
+            self.assertIn("outside this task's folder", result)
+            action.assert_not_called()
+
     def test_background_agent_cannot_run_uploaded_code(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "task"
