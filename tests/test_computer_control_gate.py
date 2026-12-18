@@ -33,6 +33,21 @@ class ComputerControlGateTests(unittest.TestCase):
         gate.assert_called_once()
         click.assert_not_called()
 
+    def test_coordinate_click_requires_confirmation_without_context(self):
+        with (
+            patch.object(control.confirm, "request", return_value="pending") as gate,
+            patch.object(control, "_click") as click,
+        ):
+            result = control.computer_control({"action": "click", "x": 120, "y": 240})
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn("120, 240", gate.call_args.kwargs["detail"])
+        click.assert_not_called()
+
+    def test_risky_ui_intent_detection_supports_russian_and_uzbek(self):
+        self.assertTrue(control._needs_ui_confirmation("Отправить сообщение"))
+        self.assertTrue(control._needs_ui_confirmation("To'lovni tasdiqlash"))
+
     def test_typed_text_is_not_written_to_terminal_logs_or_result(self):
         secret = "private text that should not appear in logs"
         output = io.StringIO()
