@@ -7,6 +7,8 @@
 - Persistent device pairing uses a Secure, HttpOnly, SameSite=Strict cookie scoped to the device-login endpoint. Device credentials expire after 30 days and rotate after every successful reconnect.
 - Dashboard bearer tokens are not placed in WebSocket or download URLs. WebSockets use a negotiated subprotocol; file downloads require the Authorization header.
 - Dashboard command length, audio-frame size and pending-command queue are bounded.
+- Both manual PIN login and QR auto-login apply per-client-address throttling: six failed attempts within five minutes trigger a five-minute lockout.
+- File processing is bound to the file selected in the desktop UI. The model cannot redirect the processor to an arbitrary local path; its path argument is overwritten by the UI selection.
 - A read-only diagnostics tool reports OS/build, Python, optional dependencies, audio/browser readiness and TLS-pair validity without revealing secret values.
 - System snapshots include CPU/RAM/swap, disk capacity, network counters, battery state and the top memory-consuming processes.
 - Process inspection is read-only; termination requires confirmation, rechecks PID/name/start time immediately before execution, and blocks critical Windows processes.
@@ -36,4 +38,5 @@ If an installation previously trusted the old self-signed certificate, remove th
 - Run the read-only desktop smoke check on a real target machine with `python tools/windows_smoke_test.py`. It reports module/display/window/audio-device availability but does not record audio or perform clicks.
 - The remote dashboard's self-signed certificate still requires an explicit trust decision on each phone/browser. The HUD fingerprint is provided for out-of-band comparison; the application does not silently install a certificate authority or disable browser validation.
 - This branch has not been merged. The main branch is not the deployment target for this work.
-- A complete automated scan of every historical Git blob has not yet been completed. The known committed TLS private key was confirmed by inspecting its historical commit; targeted checks found no other matching key patterns in that commit.
+- A targeted pattern scan was run against the unified diffs of all 72 commits reachable from the feature branch at the time of review. It found the known PEM TLS private key in its historical addition/deletion diffs (the same key, not two separate keys). The scan found no matches for the selected Google, GitHub, AWS or Slack token patterns, or simple credential-assignment patterns. This is not equivalent to a full entropy-based secret scan of every historical blob; unusual formats or obfuscated secrets may not match these patterns.
+- The exposed TLS key remains in reachable Git history. Removing it requires a coordinated history rewrite and force-push, which has not been performed.
