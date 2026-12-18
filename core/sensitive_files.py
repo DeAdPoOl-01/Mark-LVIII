@@ -6,12 +6,13 @@ from pathlib import Path
 
 
 _SECRET_DIRECTORIES = {
-    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
+    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".git",
 }
 _SECRET_CONFIG_SUBDIRECTORIES = {"gcloud", "gh", "rclone"}
 _SECRET_FILENAMES = {
     "credentials", "credential", ".netrc", ".npmrc", ".pypirc",
-    ".git-credentials", "auth.json",
+    ".git-credentials", "auth.json", "cookies", "cookies.sqlite",
+    "login data", "web data", "local state", "logins.json", "key4.db", "cert9.db",
 }
 
 
