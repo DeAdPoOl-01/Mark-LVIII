@@ -24,7 +24,7 @@ if _platform.system() == "Windows":
 # nothing and makes the app launch the same way in every locale.
 import sys as _sys
 
-if sys.platform == "win32":
+if _sys.platform == "win32":
     from core.console import configure_console_utf8
     configure_console_utf8()
 
