@@ -155,12 +155,15 @@ class TaskTools:
             if name == "search_web":
                 return outcome.untrusted("web-search", self._search(args))
             if name == "notes":
-                return self._notes(args)
+                return outcome.untrusted("task-notes", self._notes(args))
             if name == "write_file":
                 return self._write(args)
             if name == "recall_memory":
                 from memory.memory_manager import search_memory
-                return search_memory(str(args.get("query") or ""), limit=8)
+                return outcome.untrusted(
+                    "private-memory",
+                    search_memory(str(args.get("query") or ""), limit=8),
+                )
             from core.action_loader import _call_handler
             if name == "file_processor":
                 if str(args.get("action") or "").lower() in ("run", "test"):
