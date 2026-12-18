@@ -945,6 +945,17 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
     if not path.is_file():
         return f"Path is not a file: {file_path_str}"
 
+    # The UI-selected file is still not safe to send to a model if its name
+    # identifies it as credentials or private-key material.
+    try:
+        from core.code_checks import Protection
+        resolved = path.resolve()
+        reason = Protection(resolved.parent).reason(resolved.name)
+    except Exception:
+        return "Processing blocked: could not verify whether this file contains secrets."
+    if reason:
+        return f"Processing blocked: this file is protected ({reason})."
+
     file_type   = _detect_type(path)
     action      = (parameters.get("action") or "").lower().strip()
     instruction = parameters.get("instruction", "")
