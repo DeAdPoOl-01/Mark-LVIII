@@ -882,7 +882,7 @@ def computer_control(
                         key=f"computer-control:screen-click:{desc[:80]}",
                         title=f"Click '{desc[:60]}'",
                         detail=f"JARVIS identified this accessibility target: {desc}. The action may have an external or destructive effect.",
-                        run=lambda el=element: screenact.click(el),
+                        run=lambda el=element: screenact.click(el, confirmed=True),
                     )
                 return screenact.click(element)
 
