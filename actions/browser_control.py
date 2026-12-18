@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import importlib.util
+import ipaddress
 import os
 import platform
 import re
@@ -84,6 +85,24 @@ def _load_playwright() -> None:
 
 
 _OS = platform.system()   # "Windows" | "Darwin" | "Linux"
+
+def _is_private_browser_url(url: str) -> bool:
+    """Identify loopback, private, link-local and local-name destinations."""
+    try:
+        host = (urlsplit(str(url or "")).hostname or "").rstrip(".").casefold()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if (host == "localhost" or host.endswith((".localhost", ".local", ".internal"))
+            or host == "metadata.google.internal"):
+        return True
+    try:
+        address = ipaddress.ip_address(host.split("%", 1)[0])
+        return not address.is_global
+    except ValueError:
+        return False
+
 
 def _normalize_url(url: str) -> str:
     """Normalize a web address and reject non-web URL schemes.
@@ -1296,6 +1315,34 @@ def browser_control(
                 result = outcome.failed("browser_control", str(exc))
                 _log(player, result)
                 return result
+
+        nav_url = params.get("url", "").strip() if action in ("go_to", "new_tab") else ""
+        if nav_url and _is_private_browser_url(nav_url):
+            def _open_private_destination():
+                if _registry.has(browser):
+                    session = _registry.get(browser)
+                    operation = (
+                        session.new_tab(nav_url) if action == "new_tab"
+                        else session.go_to(nav_url)
+                    )
+                    return session.run(operation)
+                opened = _open_native(nav_url, browser)
+                if not opened.startswith(f"status={outcome.FAILED} "):
+                    _registry.note_native_url(_normalize_url(nav_url))
+                return opened
+
+            result = confirm.request(
+                key=f"browser:private-destination:{urlsplit(nav_url).hostname}",
+                title="Open a local or private-network address",
+                detail=(
+                    f"Address: {nav_url}\n\n"
+                    "This destination may be a local device, router, development server, "
+                    "or private network service. Confirm before opening it in your browser."
+                ),
+                run=_open_private_destination,
+            )
+            _log(player, result)
+            return result
 
         if _registry.has(browser):
             sess = _registry.get(browser)
