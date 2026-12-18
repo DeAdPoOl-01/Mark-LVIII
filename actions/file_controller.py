@@ -397,9 +397,16 @@ def copy_file(path: str, name: str = "", destination: str = "") -> str:
             return f"Access denied (source): {src}"
         if not _is_safe_path(dst):
             return f"Access denied (destination): {dst}"
+        blocked_src = _mutation_block_reason(src)
+        blocked_dst = _mutation_block_reason(dst)
+        if blocked_src or blocked_dst:
+            return f"Change blocked: protected path ({blocked_src or blocked_dst})."
 
         if dst.is_dir():
             dst = dst / src.name
+        blocked_dst = _mutation_block_reason(dst)
+        if blocked_dst:
+            return f"Change blocked: protected path ({blocked_dst})."
 
         dst.parent.mkdir(parents=True, exist_ok=True)
 
@@ -441,6 +448,11 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
             return "No new name provided."
 
         new_path = target.parent / new_name
+        if not _is_safe_path(new_path):
+            return f"Access denied: {new_path}"
+        blocked_destination = _mutation_block_reason(new_path)
+        if blocked_destination:
+            return f"Change blocked: protected path ({blocked_destination})."
         if new_path.exists():
             return f"A file named '{new_name}' already exists here."
 
