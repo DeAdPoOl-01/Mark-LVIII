@@ -481,8 +481,30 @@ def _move_to(point: Point) -> None:
 # ---------------------------------------------------------------------------
 # Pointer
 # ---------------------------------------------------------------------------
+_RISKY_CLICK_LABELS = re.compile(
+    r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|ok|okay|yes|agree|accept|continue|proceed|allow|authorize|login|sign.?in|log.?in|authenticate|transfer|checkout|order|subscribe|cancel subscription)\b|"
+    r"\b(да|войти)\b|отправ|послать|удал|стереть|купить|покуп|оплат|плат[её]ж|заказ|оформ|подпис|публиков|подтверд|перевод|отмен|авториз|"
+    r"yubor|jo['’]nat|o['’]chir|sotib|to['’]lov|buyurtma|tasdiq|obuna|bekor|kirish",
+    re.IGNORECASE,
+)
+_GENERIC_CLICK_LABELS = {"button", "link", "control", "element", "item", "click", "press"}
+
+
+def _requires_click_confirmation(target: Target) -> bool:
+    if isinstance(target, Point):
+        return True
+    label = str(getattr(target, "label", "") or "").strip().casefold()
+    words = re.findall(r"[^\W_]+", label, flags=re.UNICODE)
+    return (
+        not words
+        or all(word in _GENERIC_CLICK_LABELS or word.isdigit() for word in words)
+        or bool(_RISKY_CLICK_LABELS.search(label))
+    )
+
+
 def click(target: Target, *, button: str = "left", clicks: int = 1,
-          expect_process: str = "", hold: tuple = ()) -> Act:
+          expect_process: str = "", hold: tuple = (),
+          confirmed: bool = False) -> Act:
     """Click a control.
 
     `expect_process` is the executable the caller believes owns this control.
@@ -493,6 +515,14 @@ def click(target: Target, *, button: str = "left", clicks: int = 1,
     action = {1: "click", 2: "double_click", 3: "triple_click"}.get(clicks, "click")
     if button == "right":
         action = "right_click"
+
+    if not confirmed and _requires_click_confirmation(target):
+        return _fail(
+            action,
+            "this target may submit, send, delete, authenticate or otherwise change external state; use the confirmation-gated computer_control click action",
+            target=getattr(target, "label", ""),
+            origin=getattr(target, "origin", "element"),
+        )
 
     ok, why = available()
     if not ok:
