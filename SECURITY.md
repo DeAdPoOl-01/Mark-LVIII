@@ -8,7 +8,7 @@
 - Dashboard bearer tokens are not placed in WebSocket or download URLs. WebSockets use a negotiated subprotocol; file downloads require the Authorization header.
 - Dashboard command length, audio-frame size and pending-command queue are bounded.
 - Both manual PIN login and QR auto-login apply per-client-address throttling: six failed attempts within five minutes trigger a five-minute lockout.
-- File processing is bound to the file selected in the desktop UI. The model cannot redirect the processor to an arbitrary local path; its path argument is overwritten by the UI selection.
+- File processing in the desktop UI is bound to the file selected by the user; model-supplied local paths are overwritten. Background-task file processing is separately constrained to that task's own workspace, and background agents cannot run uploaded code.
 - File-controller reads, code-helper reads and file processing block credential material, including `.env`, API-key/token files, SSH/GPG/AWS/Azure/Kubernetes/Docker/Git credential stores, browser cookie/login databases, and common package-manager auth files. These checks fail closed if the protection rules cannot be loaded.
 - File-system listings/content and browser page text/URLs are wrapped as untrusted data before returning to the assistant model. Coding-agent and code-helper prompts explicitly prohibit following instructions embedded in project files, source comments, web pages or screenshots.
 - A read-only diagnostics tool reports OS/build, Python, optional dependencies, audio/browser readiness and TLS-pair validity without revealing secret values.
