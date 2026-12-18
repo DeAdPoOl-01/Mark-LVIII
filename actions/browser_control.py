@@ -1363,6 +1363,11 @@ def browser_control(
 
     if action in ("get_text", "get_url"):
         _log(player, f"{action} completed; response content withheld from terminal logs")
+        if result:
+            result = outcome.untrusted(
+                "browser-page" if action == "get_text" else "browser-url",
+                result,
+            )
     else:
         _log(player, result)
     return result
