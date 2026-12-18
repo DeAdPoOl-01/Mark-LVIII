@@ -93,6 +93,42 @@ class ScreenviewSensitiveFieldTests(unittest.TestCase):
         self.assertIsNotNone(refusal)
         self.assertIn("cannot be verified", refusal.error)
 
+    def test_screenact_rejects_direct_enter_and_destructive_shortcuts(self):
+        for shortcut in ("enter", "delete", "alt+f4", "ctrl+w", "win+r", "ctrl+alt+t"):
+            with self.subTest(shortcut=shortcut):
+                with (
+                    patch.object(screenact, "available", return_value=(True, "")),
+                    patch.object(screenact, "_self_has_keyboard", return_value=False),
+                ):
+                    result = screenact.press(shortcut)
+                self.assertFalse(result.ok)
+                self.assertIn("confirmation-gated", result.error)
+
+    def test_screenact_targetless_typing_refuses_a_focused_secret_field(self):
+        view = SimpleNamespace(
+            degraded=False,
+            elements=[SimpleNamespace(focused=True, protected=True, role=screenview.ROLE_EDIT)],
+        )
+        with (
+            patch.object(screenact, "available", return_value=(True, "")),
+            patch.object(screenact, "_self_has_keyboard", return_value=False),
+            patch.object(screenview, "look", return_value=view),
+        ):
+            result = screenact.type_text("secret-value")
+        self.assertFalse(result.ok)
+        self.assertIn("user must type into it manually", result.error)
+
+    def test_screenact_targetless_typing_refuses_unverifiable_focus(self):
+        view = SimpleNamespace(degraded=True, elements=[])
+        with (
+            patch.object(screenact, "available", return_value=(True, "")),
+            patch.object(screenact, "_self_has_keyboard", return_value=False),
+            patch.object(screenview, "look", return_value=view),
+        ):
+            result = screenact.type_text("ordinary text")
+        self.assertFalse(result.ok)
+        self.assertIn("cannot be verified", result.error)
+
     def test_screenact_refuses_to_type_into_a_sensitive_field(self):
         element = screenview._element_from_uia(_Info(), eid=5, depth=1, scale=1.0)
         point, refusal = screenact._resolve(element, "type", for_typing=True)
