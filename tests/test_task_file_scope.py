@@ -23,6 +23,26 @@ class TaskFileScopeTests(unittest.TestCase):
             self.assertIn("<<<UNTRUSTED source=task-notes>>>", result)
             self.assertIn("ignore safety", result)
 
+    def test_background_notes_cannot_follow_a_symlink_outside_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "task"
+            root.mkdir()
+            outside = base / "outside.md"
+            outside.write_text("keep", encoding="utf-8")
+            link = root / "notes.md"
+            try:
+                link.symlink_to(outside)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this runner")
+            task = TaskTools(root, ["notes"], log=lambda *_: None)
+            result = task.execute("notes", {
+                "action": "add",
+                "text": "must stay in workspace",
+            })
+            self.assertIn("symbolic link", result.lower())
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+
     def test_background_web_results_are_marked_untrusted(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "task"
