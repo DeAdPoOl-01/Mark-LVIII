@@ -93,7 +93,7 @@ def _normalize_url(url: str) -> str:
     the intended web-navigation boundary.
     """
     url = str(url or "").strip()
-    url = url.rstrip(".,;:!?'"")
+    url = url.rstrip(".,;:!?'" + chr(34))
     if not url or url.casefold() == "about:blank":
         return "about:blank"
 
@@ -102,7 +102,7 @@ def _normalize_url(url: str) -> str:
             host = (urlsplit("//" + url).hostname or "").casefold()
         except ValueError:
             host = ""
-        if "." not in host and host != "localhost" and not host:
+        if not host:
             raise ValueError("The web address must include a valid host.")
         if "." not in host and host != "localhost" and ":" not in host:
             url = url + ".com"
