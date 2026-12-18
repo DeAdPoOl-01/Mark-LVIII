@@ -525,7 +525,16 @@ _RISKY_UI_INTENT = re.compile(
 
 
 def _needs_ui_confirmation(description: str) -> bool:
-    return bool(_RISKY_UI_INTENT.search(str(description or "")))
+    raw = str(description or "").strip().casefold()
+    if _RISKY_UI_INTENT.search(raw):
+        return True
+    words = re.findall(r"[^\W_]+", raw, flags=re.UNICODE)
+    generic = {
+        "button", "link", "control", "element", "item", "click", "press",
+        "кнопка", "кнопку", "ссылка", "ссылку", "элемент", "нажать",
+        "tugma", "havola", "element", "bosish",
+    }
+    return not words or all(word in generic or word.isdigit() for word in words)
 
 
 def computer_control(
