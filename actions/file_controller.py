@@ -10,7 +10,7 @@ try:
 except ImportError:
     _SEND2TRASH = False
 
-from core import confirm
+from core import confirm, outcome
 from core.undo import push_undo
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -667,7 +667,7 @@ def file_controller(
 
     try:
         if action == "list":
-            return list_files(path)
+            return outcome.untrusted("file-list", list_files(path))
 
         elif action == "create_file":
             target = (_resolve_path(path) / name) if name else _resolve_path(path)
@@ -739,7 +739,7 @@ def file_controller(
             return rename_file(path, name=name, new_name=params.get("new_name", ""))
 
         elif action == "read":
-            return read_file(path, name=name)
+            return outcome.untrusted("file-content", read_file(path, name=name))
 
         elif action == "write":
             append = params.get("append", False)
@@ -763,18 +763,18 @@ def file_controller(
             )
 
         elif action == "find":
-            return find_files(
+            return outcome.untrusted("file-search", find_files(
                 name=name or params.get("name", ""),
                 extension=params.get("extension", ""),
                 path=path,
                 max_results=min(int(params.get("max_results", 20)), 50),
-            )
+            ))
 
         elif action == "largest":
-            return get_largest_files(
+            return outcome.untrusted("file-search", get_largest_files(
                 path=path,
                 count=int(params.get("count", 10)),
-            )
+            ))
 
         elif action == "disk_usage":
             return get_disk_usage(path)
@@ -788,7 +788,7 @@ def file_controller(
             )
 
         elif action == "info":
-            return get_file_info(path, name=name)
+            return outcome.untrusted("file-metadata", get_file_info(path, name=name))
 
         else:
             return f"Unknown action: '{action}'"
