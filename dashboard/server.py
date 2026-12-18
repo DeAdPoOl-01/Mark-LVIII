@@ -87,9 +87,9 @@ def _make_uploads_dir() -> Path:
 
 
 def _safe_upload_name(raw: str) -> str:
-    """Strip path components and characters unsafe on Windows or POSIX."""
-    name = Path(str(raw or "upload")).name
-    name = re.sub(r'[<>:"/\\|?*\\x00-\\x1f]', "_", name).strip(". ")
+    """Strip POSIX/Windows path components and unsafe filename characters."""
+    name = str(raw or "upload").replace("\\", "/").split("/")[-1]
+    name = re.sub(r'[<>:"/|?*\x00-\x1f]', "_", name).strip(". ")
     return name or "upload"
 
 
