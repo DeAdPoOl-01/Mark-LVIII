@@ -945,7 +945,7 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
     if not path.is_file():
         return f"Path is not a file: {file_path_str}"
 
-        # Even a user-selected file must not disclose credential material.
+    # Even a user-selected file must not disclose credential material.
     from core.sensitive_files import sensitive_file_reason
     reason = sensitive_file_reason(path)
     if reason:
