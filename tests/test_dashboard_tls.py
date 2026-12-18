@@ -59,6 +59,29 @@ class DashboardTlsTests(unittest.TestCase):
         self.assertEqual(_websocket_token_from_header("other, abc"), "")
         self.assertEqual(_websocket_token_from_header("jarvis"), "")
 
+    def test_remote_commands_require_authenticated_aes_gcm_payloads(self):
+        root = Path(__file__).resolve().parents[1] / "dashboard"
+        server = (root / "server.py").read_text(encoding="utf-8")
+        app = (root / "static" / "app.html").read_text(encoding="utf-8")
+
+        command_start = server.index('@app.post("/api/command")')
+        command_end = server.index('@app.post("/api/wake")', command_start)
+        command_route = server[command_start:command_end]
+        self.assertIn("Encrypted command payload required.", command_route)
+        self.assertIn("self._decrypt(token, enc)", command_route)
+        self.assertNotIn('body.get("text")', command_route)
+
+        ws_start = server.index('@app.websocket("/ws")')
+        ws_end = server.index("return app", ws_start)
+        websocket_route = server[ws_start:ws_end]
+        self.assertIn("encrypted payload required.", websocket_route)
+        self.assertIn("self._decrypt(tok, enc)", websocket_route)
+        self.assertNotIn('data.get("text")', websocket_route)
+
+        self.assertIn("if (!_encReady)", app)
+        self.assertIn("body: JSON.stringify({ enc })", app)
+        self.assertNotIn("JSON.stringify({ text: txt })", app)
+
     def test_upload_filename_is_reduced_to_a_safe_basename(self):
         self.assertEqual(_safe_upload_name("../../private.txt"), "private.txt")
         self.assertEqual(_safe_upload_name(r"..\\..\\private.txt"), "private.txt")
