@@ -93,6 +93,21 @@ class ScreenviewSensitiveFieldTests(unittest.TestCase):
         self.assertIsNotNone(refusal)
         self.assertIn("cannot be verified", refusal.error)
 
+    def test_screenact_refuses_risky_element_click_without_confirmation(self):
+        target = screenview.Element(
+            eid=20, role=screenview.ROLE_BUTTON, name="Delete account",
+            left=10, top=10, width=100, height=40,
+        )
+        result = screenact.click(target)
+        self.assertFalse(result.ok)
+        self.assertIn("confirmation-gated", result.error)
+
+    def test_screenact_refuses_coordinate_click_without_confirmation(self):
+        target = screenact.Point(100, 100, origin="vision")
+        result = screenact.click(target)
+        self.assertFalse(result.ok)
+        self.assertIn("confirmation-gated", result.error)
+
     def test_screenact_rejects_direct_enter_and_destructive_shortcuts(self):
         for shortcut in ("enter", "delete", "alt+f4", "ctrl+w", "win+r", "ctrl+alt+t"):
             with self.subTest(shortcut=shortcut):
