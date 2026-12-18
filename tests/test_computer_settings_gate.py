@@ -54,6 +54,7 @@ class ComputerSettingsConfirmationTests(unittest.TestCase):
             patch.object(settings, "_PYAUTOGUI", True),
             patch.object(settings.confirm, "request", side_effect=lambda **kw: kw["run"]()),
             patch.object(settings, "press_enter") as press_enter,
+            patch.dict(settings.ACTION_MAP, {"enter": press_enter}),
         ):
             result = settings.computer_settings({"action": "enter", "times": 3})
         self.assertEqual(result, "enter done.")
