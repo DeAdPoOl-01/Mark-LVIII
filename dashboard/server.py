@@ -1202,13 +1202,14 @@ class DashboardServer:
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
             body  = await req.json()
             token = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            enc   = body.get("enc", "")
-            if enc:
-                text = self._decrypt(token, enc)
-                if text is None:
-                    return JSONResponse({"error": "Decryption failed"}, status_code=400)
-            else:
-                text = (body.get("text") or "").strip()
+            enc = body.get("enc", "") if isinstance(body, dict) else ""
+            if not enc:
+                return JSONResponse(
+                    {"error": "Encrypted command payload required."}, status_code=400
+                )
+            text = self._decrypt(token, enc)
+            if text is None:
+                return JSONResponse({"error": "Decryption failed"}, status_code=400)
             if text:
                 if len(text) > MAX_COMMAND_CHARS:
                     return JSONResponse({"error": "Command is too long."}, status_code=413)
@@ -1365,9 +1366,21 @@ class DashboardServer:
             try:
                 while True:
                     data = await websocket.receive_json()
-                    if data.get("type") == "command":
+                    if isinstance(data, dict) and data.get("type") == "command":
                         enc = data.get("enc", "")
-                        t   = self._decrypt(tok, enc) if enc else (data.get("text") or "").strip()
+                        if not enc:
+                            await websocket.send_json({
+                                "type": "sys",
+                                "text": "Command rejected: encrypted payload required.",
+                            })
+                            continue
+                        t = self._decrypt(tok, enc)
+                        if t is None:
+                            await websocket.send_json({
+                                "type": "sys",
+                                "text": "Command rejected: decryption failed.",
+                            })
+                            continue
                         if t:
                             if len(t) > MAX_COMMAND_CHARS:
                                 await websocket.send_json({"type": "sys", "text": "Command rejected: input is too long."})
