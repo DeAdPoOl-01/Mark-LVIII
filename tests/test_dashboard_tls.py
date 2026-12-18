@@ -77,6 +77,16 @@ class DashboardTlsTests(unittest.TestCase):
         self.assertIn('httponly=True, secure=True, samesite="strict"', source)
         self.assertEqual(_DEVICE_TOKEN_TTL_SECONDS, 30 * 24 * 3600)
 
+    def test_qr_login_response_disables_caching_and_referrers(self):
+        source = (Path(__file__).resolve().parents[1]
+                  / "dashboard" / "server.py").read_text(encoding="utf-8")
+        start = source.index('@app.get("/auto-login")')
+        end = source.index('@app.post("/api/device-login")', start)
+        route = source[start:end]
+        self.assertIn('"Cache-Control": "no-store, max-age=0"', route)
+        self.assertIn('"Referrer-Policy": "no-referrer"', route)
+        self.assertIn('"X-Content-Type-Options": "nosniff"', route)
+
     def test_pairing_throttle_blocks_repeated_failures_and_clears_on_success(self):
         throttle = _Throttle()
         address = "192.0.2.25"
