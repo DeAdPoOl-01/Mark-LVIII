@@ -29,7 +29,8 @@ class TaskFileScopeTests(unittest.TestCase):
                     "file_path": "inputs/report.txt",
                     "action": "summarize",
                 })
-            self.assertEqual(result, "processed")
+            self.assertIn("processed", result)
+            self.assertTrue(result.startswith("<<<UNTRUSTED source=file>>>"))
             self.assertEqual(
                 Path(captured["file_path"]),
                 (root / "inputs" / "report.txt").resolve(),
