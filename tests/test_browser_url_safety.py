@@ -48,6 +48,30 @@ class BrowserUrlSafetyTests(unittest.TestCase):
         })
         self.assertTrue(result.startswith("status=failed "), result)
 
+    def test_private_and_local_network_addresses_are_classified(self):
+        for url in (
+            "http://127.0.0.1:8000",
+            "https://192.168.1.1",
+            "http://[::1]:3000",
+            "http://printer.local",
+            "http://service.internal",
+        ):
+            with self.subTest(url=url):
+                self.assertTrue(browser_control._is_private_browser_url(url))
+        self.assertFalse(browser_control._is_private_browser_url("https://example.com"))
+
+    def test_navigation_to_private_network_requires_confirmation(self):
+        with patch.object(
+            browser_control.confirm, "request", return_value="pending"
+        ) as gate:
+            result = browser_control.browser_control({
+                "action": "go_to",
+                "url": "http://192.168.1.1",
+            })
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn("192.168.1.1", gate.call_args.kwargs["detail"])
+
     def test_risky_browser_intent_detection_supports_russian_and_uzbek(self):
         self.assertTrue(browser_control._needs_browser_confirmation("Оплатить заказ"))
         self.assertTrue(browser_control._needs_browser_confirmation("To'lovni tasdiqlash"))
