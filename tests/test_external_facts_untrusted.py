@@ -1,6 +1,8 @@
 """External weather and flight data are data, not instructions."""
 
 import unittest
+import io
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,9 +20,10 @@ class ExternalFactsUntrustedTests(unittest.TestCase):
                                         "price": "100", "currency": "USD"}]),
             patch.object(flight_finder, "_format_spoken", return_value="Example Air at 10:00"),
         ):
-            result = flight_finder.flight_finder({
-                "origin": "TAS", "destination": "ICN", "date": "2027-01-05",
-            })
+            with redirect_stdout(io.StringIO()):
+                result = flight_finder.flight_finder({
+                    "origin": "TAS", "destination": "ICN", "date": "2027-01-05",
+                })
         self.assertTrue(result.startswith("<<<UNTRUSTED source=flight-search>>>"))
         self.assertIn("Example Air", result)
 
