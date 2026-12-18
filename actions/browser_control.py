@@ -1316,7 +1316,7 @@ def browser_control(
                 _log(player, result)
                 return result
 
-        nav_url = params.get("url", "").strip() if action in ("go_to", "new_tab") else ""
+        nav_url = str(params.get("url") or "").strip() if action in ("go_to", "new_tab") else ""
         if nav_url and _is_private_browser_url(nav_url):
             def _open_private_destination():
                 if _registry.has(browser):
