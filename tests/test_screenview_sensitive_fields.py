@@ -1,6 +1,7 @@
 """Accessibility snapshots must never expose sensitive non-password fields."""
 
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from core import screenact, screenview
@@ -62,6 +63,28 @@ class ScreenviewSensitiveFieldTests(unittest.TestCase):
         self.assertIsNotNone(element)
         self.assertFalse(element.protected)
         self.assertEqual(element.value, "cats")
+
+    def test_coordinate_typing_cannot_bypass_protected_field_guard(self):
+        protected = screenview.Element(
+            eid=10, role=screenview.ROLE_EDIT, name="Card number", value="",
+            left=10, top=10, width=200, height=40, protected=True,
+        )
+        view = SimpleNamespace(degraded=False, elements=[protected])
+        point = screenact.Point(20, 20, origin="vision")
+        with patch.object(screenview, "look", return_value=view):
+            target, refusal = screenact._resolve(point, "type", for_typing=True)
+        self.assertIsNone(target)
+        self.assertIsNotNone(refusal)
+        self.assertIn("secret field", refusal.error)
+
+    def test_coordinate_typing_fails_closed_when_accessibility_is_degraded(self):
+        view = SimpleNamespace(degraded=True, elements=[])
+        point = screenact.Point(20, 20, origin="vision")
+        with patch.object(screenview, "look", return_value=view):
+            target, refusal = screenact._resolve(point, "type", for_typing=True)
+        self.assertIsNone(target)
+        self.assertIsNotNone(refusal)
+        self.assertIn("cannot be verified", refusal.error)
 
     def test_screenact_refuses_to_type_into_a_sensitive_field(self):
         element = screenview._element_from_uia(_Info(), eid=5, depth=1, scale=1.0)
