@@ -924,11 +924,18 @@ def _scan(folder: Path) -> tuple[list[str], dict[str, str], dict[str, str]]:
     tree: list[str] = []
     texts: dict[str, str] = {}
     outlines: dict[str, str] = {}
+    folder = Path(folder).resolve()
     for root, dirs, files in os.walk(folder):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+        dirs[:] = sorted(
+            d for d in dirs
+            if d not in _SKIP_DIRS and not (Path(root) / d).is_symlink()
+        )
         for name in sorted(files):
             full = Path(root) / name
             rel = full.relative_to(folder).as_posix()
+            if full.is_symlink():
+                tree.append(f"{rel}   [SKIPPED: symbolic link]")
+                continue
             if protection.reason(rel):
                 # Named so the model knows it exists; its contents never go
                 # into a prompt — they may be somebody's keys.
@@ -985,18 +992,17 @@ def _json_object(text: str) -> dict:
 
 def _safe_rel(folder: Path, rel: str) -> str | None:
     """A model-supplied path, as a clean relative path inside the folder, or
-    None if it points anywhere else."""
-    rel = str(rel or "").strip().replace("\\", "/").lstrip("/")
-    if not rel or rel.startswith("~") or ":" in rel:
-        return None
-    parts = Path(rel).parts
-    if ".." in parts or any(p in _SKIP_DIRS for p in parts):
+    None if it is absolute, traverses a link or points anywhere else."""
+    raw = str(rel or "").strip()
+    if not raw or raw.startswith("~"):
         return None
     try:
-        (folder / rel).resolve().relative_to(folder)
+        target = _project_file_path(folder, raw)
+        return target.relative_to(Path(folder).resolve()).as_posix()
     except (ValueError, OSError):
         return None
-    return Path(rel).as_posix()
+
+
 
 
 def _plan_changes(folder: Path, instruction: str, context: str) -> dict:
