@@ -23,6 +23,7 @@ THE RULES
 from __future__ import annotations
 
 import time
+import stat
 from pathlib import Path
 
 from core import outcome
@@ -84,11 +85,24 @@ _DECLS = {
 }
 
 
+def _is_reparse_point(path: Path) -> bool:
+    """Detect symlinks and Windows junctions/other filesystem reparse points."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise PermissionError("task path metadata could not be inspected safely") from exc
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return path.is_symlink() or bool(attributes & reparse_flag)
+
+
 def _inside(root: Path, rel: str) -> Path:
-    """Resolve a task path without traversing a symlink out of its workspace."""
+    """Resolve a task path without traversing symlinks or Windows reparse points."""
     root_path = Path(root).expanduser().absolute()
-    if root_path.is_symlink():
-        raise PermissionError("the task workspace cannot be a symbolic link")
+    if _is_reparse_point(root_path):
+        raise PermissionError("the task workspace cannot be a symbolic link or junction")
     given = Path(str(rel or "")).expanduser()
     candidate = (given if given.is_absolute() else root_path / given).absolute()
     try:
@@ -99,8 +113,8 @@ def _inside(root: Path, rel: str) -> Path:
     cursor = root_path
     for part in relative.parts:
         cursor = cursor / part
-        if cursor.is_symlink():
-            raise PermissionError("symbolic links are not allowed in task file paths")
+        if _is_reparse_point(cursor):
+            raise PermissionError("symbolic links and junctions are not allowed in task file paths")
 
     resolved_root = root_path.resolve()
     target = cursor.resolve()
