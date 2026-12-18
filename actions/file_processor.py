@@ -737,6 +737,27 @@ _ARCHIVE_MAX_FILES = 10_000
 _ARCHIVE_MAX_UNPACKED_BYTES = 1024 * 1024 * 1024
 
 
+def _copy_archive_member(source, destination, expected_size: int, remaining_total: int) -> int:
+    """Copy one archive member while enforcing declared and aggregate sizes."""
+    copied = 0
+    while True:
+        # Read one byte beyond the remaining allowance so a forged size header
+        # cannot make a compressed stream expand without bound.
+        allowance = min(64 * 1024, max(1, remaining_total - copied + 1))
+        chunk = source.read(allowance)
+        if not chunk:
+            break
+        copied += len(chunk)
+        if copied > expected_size:
+            raise ValueError("Archive entry expanded beyond its declared size.")
+        if copied > remaining_total:
+            raise ValueError("Archive expands beyond the 1 GiB safety limit.")
+        destination.write(chunk)
+    if copied != expected_size:
+        raise ValueError("Archive entry size does not match its declared size.")
+    return copied
+
+
 def _archive_member_target(root: Path, raw_name: str) -> Path:
     """Resolve an archive member without permitting absolute or parent paths."""
     from pathlib import PurePosixPath, PureWindowsPath
@@ -823,6 +844,7 @@ def _safe_extract_archive(archive_path: Path, destination: Path) -> str:
     dest.parent.mkdir(parents=True, exist_ok=True)
     temp_root = Path(tempfile.mkdtemp(prefix=f".{dest.name or 'archive'}-extract-", dir=dest.parent))
     try:
+        written_total = 0
         if zipfile.is_zipfile(source):
             with zipfile.ZipFile(source) as zf:
                 for kind, info, target in entries:
@@ -833,7 +855,27 @@ def _safe_extract_archive(archive_path: Path, destination: Path) -> str:
                     else:
                         out.parent.mkdir(parents=True, exist_ok=True)
                         with zf.open(info) as src, out.open("xb") as dst:
-                            shutil.copyfileobj(src, dst)
+                            written_total += _copy_archive_member(
+                                src, dst, info.file_size,
+                                _ARCHIVE_MAX_UNPACKED_BYTES - written_total,
+                            )
+        else:
+            with tarfile.open(source, mode="r:*") as tf:
+                for kind, member, target in entries:
+                    relative = target.relative_to(dest)
+                    out = temp_root / relative
+                    if member.isdir():
+                        out.mkdir(parents=True, exist_ok=True)
+                    else:
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        src = tf.extractfile(member)
+                        if src is None:
+                            raise ValueError(f"Could not read archive entry: {member.name}")
+                        with src, out.open("xb") as dst:
+                            written_total += _copy_archive_member(
+                                src, dst, member.size,
+                                _ARCHIVE_MAX_UNPACKED_BYTES - written_total,
+                            )
         else:
             with tarfile.open(source, mode="r:*") as tf:
                 for kind, member, target in entries:
