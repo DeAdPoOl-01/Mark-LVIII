@@ -679,15 +679,17 @@ the report stays within its findings."""),
             problems = [p for p in ((parse_json((check or {}).get("text")) or {}).get("unsupported") or [])
                         if isinstance(p, dict) and p.get("statement")][:8]
             if problems:
+                verification_notes = outcome.untrusted(
+                    "verification-notes",
+                    "\n".join(f"- {p['statement']} ({p.get('why', '')})" for p in problems),
+                )
                 fixed = self._soft_call(self._system("REVISE", f"""
 Revise the report: for each listed statement, bring it back to what the findings say, or remove
 it. Change nothing else. Keep {language} throughout, the headings and the [n] citations.
 Return the whole revised report and nothing else."""),
                     [{"role": "user", "text": (
                         f"[REPORT]\n{outcome.untrusted('draft-report', body)}"
-                        f"\n\n[UNSUPPORTED]\n{outcome.untrusted('verification-notes', chr(10).join(
-                            f"- {p['statement']} ({p.get('why', '')})" for p in problems
-                        ))}"
+                        f"\n\n[UNSUPPORTED]\n{verification_notes}"
                         f"\n\n[FINDINGS]\n{self._digest(findings, renumber)}"
                     )}])
                 text = ((fixed or {}).get("text") or "").strip()
