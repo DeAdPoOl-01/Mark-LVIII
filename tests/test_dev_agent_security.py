@@ -34,6 +34,24 @@ class DevAgentSecurityTests(unittest.TestCase):
             self.assertIn("inside the project folder", result)
             run.assert_not_called()
 
+    def test_improve_requires_hud_confirmation_before_starting(self):
+        with (
+            patch.object(agent, "_resolve_folder", return_value=Path("C:/Projects/demo")),
+            patch.object(agent, "_refusal", return_value=""),
+            patch.object(agent.confirm, "request", return_value="pending") as gate,
+            patch.object(agent, "_start_improve") as start,
+        ):
+            result = agent.dev_agent({
+                "mode": "improve",
+                "folder": "C:/Projects/demo",
+                "description": "Add a settings panel",
+            })
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
+        self.assertIn("C:/Projects/demo", gate.call_args.kwargs["detail"])
+        self.assertIn("Add a settings panel", gate.call_args.kwargs["detail"])
+        start.assert_not_called()
+
     def test_build_requires_hud_confirmation_before_starting(self):
         with (
             patch.object(agent.confirm, "request", return_value="pending") as gate,
