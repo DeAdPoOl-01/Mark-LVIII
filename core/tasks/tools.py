@@ -166,11 +166,16 @@ class TaskTools:
                 )
             from core.action_loader import _call_handler
             if name == "file_processor":
-                if str(args.get("action") or "").lower() in ("run", "test"):
+                action = str(args.get("action") or "").lower().strip()
+                if action in ("run", "test"):
                     return outcome.failed(name, "running code is not available to background tasks")
                 if not args.get("file_path"):
                     return outcome.failed(name, "file_path is required")
                 args["file_path"] = str(_inside(self.workdir, args["file_path"]))
+                if action == "extract":
+                    source = Path(args["file_path"])
+                    destination = args.get("destination") or str(source.parent / source.stem)
+                    args["destination"] = str(_inside(self.workdir, str(destination)))
             result = str(_call_handler(self._action(name)["handler"], args, {}) or "Done.")
             if "<<<UNTRUSTED" not in result and name in ("file_processor", "web_search"):
                 result = outcome.untrusted("file" if name == "file_processor" else "web", result)
