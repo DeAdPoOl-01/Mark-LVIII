@@ -60,18 +60,73 @@ _DEVICE_TOKEN_TTL_SECONDS = 30 * 24 * 3600
 
 
 def _make_uploads_dir() -> Path:
-    """Return (and create) the cross-platform uploads folder."""
-    for candidate in [
-        Path.home() / "Downloads" / "JARVIS Uploads",
-        Path.home() / "Documents" / "JARVIS Uploads",
+    """Return (and create) a real uploads directory under the user's home."""
+    home = Path.home().resolve()
+    for candidate in (
+        home / "Downloads" / "JARVIS Uploads",
+        home / "Documents" / "JARVIS Uploads",
         BASE_DIR / "uploads",
-    ]:
+    ):
         try:
             candidate.mkdir(parents=True, exist_ok=True)
-            return candidate
+            if candidate.is_symlink():
+                continue
+            resolved = candidate.resolve(strict=True)
+            if not resolved.is_dir():
+                continue
+            if candidate != BASE_DIR / "uploads" and not resolved.is_relative_to(home):
+                continue
+            return resolved
         except Exception:
-            pass
-    return BASE_DIR / "uploads"
+            continue
+    fallback = BASE_DIR / "uploads"
+    fallback.mkdir(parents=True, exist_ok=True)
+    if fallback.is_symlink() or not fallback.resolve(strict=True).is_dir():
+        raise PermissionError("No safe upload directory is available.")
+    return fallback.resolve(strict=True)
+
+
+def _safe_upload_name(raw: str) -> str:
+    """Strip path components and characters unsafe on Windows or POSIX."""
+    name = Path(str(raw or "upload")).name
+    name = re.sub(r'[<>:"/\\|?*\\x00-\\x1f]', "_", name).strip(". ")
+    return name or "upload"
+
+
+def _open_upload_target(directory: Path, filename: str):
+    """Create a unique upload without following a destination symlink.
+
+    POSIX uses a pinned directory descriptor; all platforms use O_EXCL so
+    existing files and symlinks cannot be overwritten by a check/use race.
+    Returns (destination path, open binary file object).
+    """
+    directory = Path(directory)
+    if directory.is_symlink():
+        raise PermissionError("The upload directory must not be a symbolic link.")
+    resolved = directory.resolve(strict=True)
+    if not resolved.is_dir():
+        raise NotADirectoryError("The upload destination is not a directory.")
+
+    safe = Path(_safe_upload_name(filename))
+    stem, suffix = safe.stem, safe.suffix
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    dir_fd = None
+    try:
+        if os.name == "posix" and getattr(os, "O_DIRECTORY", 0):
+            dir_fd = os.open(resolved, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+        for counter in range(10000):
+            name = safe.name if counter == 0 else f"{stem}_{counter}{suffix}"
+            destination = resolved / name
+            try:
+                fd = (os.open(name, flags, 0o600, dir_fd=dir_fd)
+                      if dir_fd is not None else os.open(destination, flags, 0o600))
+            except FileExistsError:
+                continue
+            return destination, os.fdopen(fd, "wb")
+        raise FileExistsError("Could not allocate a unique upload filename.")
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
 
 
 UPLOADS_DIR = _make_uploads_dir()
@@ -1205,48 +1260,52 @@ class DashboardServer:
 
         # ── File sharing ──────────────────────────────────────────────────────
 
-        def _safe_filename(raw: str) -> str:
-            name = Path(raw).name                          # strip path components
-            name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(". ")
-            return name or "upload"
-
         if _UPLOAD_OK:
             @app.post("/api/upload")
             async def upload_file(req: Request, file: UploadFile = FastAPIFile(...)):
                 if not _auth(req):
                     return JSONResponse({"error": "Unauthorized"}, status_code=401)
 
-                safe = _safe_filename(file.filename or "upload")
-                dest = self._uploads_dir / safe
-                stem, suffix = Path(safe).stem, Path(safe).suffix
-                counter = 1
-                while dest.exists():
-                    dest = self._uploads_dir / f"{stem}_{counter}{suffix}"
-                    counter += 1
-
+                dest = None
+                fout = None
                 size = 0
                 max_bytes = MAX_UPLOAD_MB * 1024 * 1024
                 try:
-                    with open(dest, "wb") as fout:
-                        while True:
-                            chunk = await file.read(65536)
-                            if not chunk:
-                                break
-                            size += len(chunk)
-                            if size > max_bytes:
-                                fout.close()
-                                dest.unlink(missing_ok=True)
-                                return JSONResponse(
-                                    {"error": f"File too large (max {MAX_UPLOAD_MB} MB)"},
-                                    status_code=413,
-                                )
-                            fout.write(chunk)
-                except Exception as exc:
-                    try:
-                        dest.unlink(missing_ok=True)
-                    except Exception:
-                        pass
-                    return JSONResponse({"error": str(exc)}, status_code=500)
+                    dest, fout = _open_upload_target(
+                        self._uploads_dir, file.filename or "upload"
+                    )
+                    while True:
+                        chunk = await file.read(65536)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        if size > max_bytes:
+                            fout.close()
+                            fout = None
+                            dest.unlink(missing_ok=True)
+                            return JSONResponse(
+                                {"error": f"File too large (max {MAX_UPLOAD_MB} MB)"},
+                                status_code=413,
+                            )
+                        fout.write(chunk)
+                    fout.flush()
+                    fout.close()
+                    fout = None
+                except Exception:
+                    if fout is not None:
+                        try:
+                            fout.close()
+                        except Exception:
+                            pass
+                    if dest is not None:
+                        try:
+                            dest.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+                    return JSONResponse(
+                        {"error": "Upload could not be saved safely."},
+                        status_code=500,
+                    )
 
                 asyncio.create_task(self.broadcast({
                     "type": "file_received",
@@ -1255,6 +1314,7 @@ class DashboardServer:
                     "saved_to": str(self._uploads_dir),
                 }))
                 return JSONResponse({"ok": True, "name": dest.name, "size": size})
+
         else:
             @app.post("/api/upload")
             async def upload_unavailable(req: Request):
