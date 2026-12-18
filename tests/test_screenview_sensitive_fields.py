@@ -102,7 +102,7 @@ class ScreenviewSensitiveFieldTests(unittest.TestCase):
     def test_install_and_save_buttons_are_classified_as_risky(self):
         for label in ("Install application", "Save changes", "Overwrite file", "Установить приложение"):
             target = screenview.Element(
-                eid=30, role=screenview.ROLE_BUTTON, name=label,
+                eid=30, role=screenview.ROLE_BUTTON, name=label, value="",
                 left=10, top=10, width=100, height=40,
             )
             with self.subTest(label=label):
