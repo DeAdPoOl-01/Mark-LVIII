@@ -1551,7 +1551,12 @@ def browser_control(
             else:
                 result = sess.run(sess.press(key))
         elif action == "close_tab":
-            result = sess.run(sess.close_tab())
+            result = confirm.request(
+                key="browser:close-tab",
+                title="Close the current browser tab",
+                detail="The tab will close. Any unsaved form data or work on this page may be lost.",
+                run=lambda: sess.run(sess.close_tab()),
+            )
         elif action == "screenshot":
             try:
                 save_path = _safe_browser_screenshot_path(params.get("path"))
@@ -1567,11 +1572,26 @@ def browser_control(
             except (OSError, ValueError) as exc:
                 result = outcome.failed("browser_control", f"Screenshot path refused: {exc}")
         elif action == "back":
-            result = sess.run(sess.back())
+            result = confirm.request(
+                key="browser:navigate-back",
+                title="Navigate back in the browser",
+                detail="Leaving this page may discard unsaved form data or work.",
+                run=lambda: sess.run(sess.back()),
+            )
         elif action == "forward":
-            result = sess.run(sess.forward())
+            result = confirm.request(
+                key="browser:navigate-forward",
+                title="Navigate forward in the browser",
+                detail="Changing pages may discard unsaved form data or work.",
+                run=lambda: sess.run(sess.forward()),
+            )
         elif action == "reload":
-            result = sess.run(sess.reload())
+            result = confirm.request(
+                key="browser:reload",
+                title="Reload the current browser page",
+                detail="Reloading may discard unsaved form data or work on this page.",
+                run=lambda: sess.run(sess.reload()),
+            )
         else:
             result = _unknown_action(action)
 
