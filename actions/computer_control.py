@@ -530,11 +530,11 @@ _MESSAGING_WINDOW = re.compile(
     re.IGNORECASE,
 )
 _TERMINAL_WINDOW = re.compile(
-    r"windows terminal|powershell|command prompt|cmd\\.exe|\\bterminal\\b|"
-    r"\\bbash\\b|\\bzsh\\b|\\bwsl\\b",
+    r"windows terminal|powershell|command prompt|cmd\.exe|\bterminal\b|"
+    r"\bbash\b|\bzsh\b|\bwsl\b",
     re.IGNORECASE,
 )
-_RUN_WINDOW = re.compile(r"^\\s*run\\s*$", re.IGNORECASE)
+_RUN_WINDOW = re.compile(r"^\s*run\s*$", re.IGNORECASE)
 
 
 def _active_window_title() -> str:
@@ -555,8 +555,8 @@ def _needs_text_confirmation(window_title: str, text: str) -> bool:
         _MESSAGING_WINDOW.search(title)
         or _TERMINAL_WINDOW.search(title)
         or _RUN_WINDOW.search(title)
-        or "\\n" in body
-        or "\\r" in body
+        or "\n" in body
+        or "\r" in body
     )
 
 
