@@ -194,7 +194,7 @@ class ComputerControlGateTests(unittest.TestCase):
         paste.assert_not_called()
 
     def test_destructive_hotkeys_and_delete_require_confirmation(self):
-        for keys in ("alt+f4", "ctrl+w", "shift+delete", "ctrl+enter", "enter"):
+        for keys in ("alt+f4", "ctrl+w", "shift+delete", "ctrl+enter", "ctrl+s", "ctrl+v", "enter"):
             with self.subTest(keys=keys):
                 self.assertTrue(control._needs_hotkey_confirmation(keys.split("+")))
         with (
