@@ -100,6 +100,8 @@ class ComputerControlGateTests(unittest.TestCase):
         self.assertTrue(control._needs_ui_confirmation("To'lovni tasdiqlash"))
         self.assertTrue(control._needs_ui_confirmation("Sign in"))
         self.assertTrue(control._needs_ui_confirmation("Войти"))
+        self.assertTrue(control._needs_ui_confirmation("Install"))
+        self.assertTrue(control._needs_ui_confirmation("Save changes"))
         self.assertTrue(control._needs_ui_confirmation("кнопка"))
         self.assertTrue(control._needs_ui_confirmation("OK"))
         self.assertTrue(control._needs_ui_confirmation("Да"))
