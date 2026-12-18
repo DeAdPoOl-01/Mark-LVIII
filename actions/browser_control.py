@@ -672,6 +672,7 @@ def _needs_browser_key_confirmation(key: str) -> bool:
         {"ctrl", "shift", "w"}, {"ctrl", "shift", "delete"},
         {"shift", "delete"}, {"ctrl", "enter"}, {"ctrl", "shift", "enter"},
         {"ctrl", "s"}, {"ctrl", "shift", "s"}, {"ctrl", "v"},
+        {"ctrl", "r"}, {"alt", "left"}, {"alt", "right"}, {"f5"},
     )
     return (
         bool(parts & {"enter", "return", "delete"})
