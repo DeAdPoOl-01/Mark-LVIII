@@ -34,8 +34,8 @@ def run() -> dict:
     modules = {
         name: _available(name)
         for name in (
-            "PySide6", "psutil", "pyautogui", "pygetwindow",
-            "win32gui", "pyaudio", "sounddevice", "cryptography",
+            "PyQt6", "psutil", "pyautogui", "pygetwindow",
+            "win32gui", "sounddevice", "pyaudio", "cryptography",
         )
     }
 
