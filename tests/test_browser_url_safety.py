@@ -131,7 +131,7 @@ class BrowserUrlSafetyTests(unittest.TestCase):
                 save.assert_called_once_with(str(target), overwrite=True)
 
     def test_browser_press_gates_submit_paste_and_destructive_shortcuts(self):
-        for key in ("Enter", "Control+W", "Control+Shift+Delete", "Control+V", "Alt+F4"):
+        for key in ("Enter", "Control+W", "Control+Shift+Delete", "Control+V", "Alt+F4", "Control+R", "Alt+Left", "F5"):
             with self.subTest(key=key):
                 self.assertTrue(browser_control._needs_browser_key_confirmation(key))
         self.assertFalse(browser_control._needs_browser_key_confirmation("Tab"))
