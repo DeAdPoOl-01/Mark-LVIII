@@ -10,6 +10,43 @@ config/whatsapp_web/
 .env
 .env.*
 !.env.example
+*.env
+.envrc
+.vault-token
+
+# Private keys, certificates and credential stores
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+*.keystore
+.ssh/
+.gnupg/
+.aws/
+.azure/
+.kube/
+.docker/
+.config/gcloud/
+.config/gh/
+.config/rclone/
+.git-credentials
+.netrc
+.npmrc
+.pypirc
+**/Cookies
+**/Cookies.sqlite
+**/Login Data
+**/Web Data
+**/Local State
+**/logins.json
+**/key4.db
+**/cert9.db
+terraform.tfstate
+terraform.tfstate.*
+*.tfstate
+*.tfstate.*
 
 # Personal data accumulated by the assistant
 memory/long_term.json
