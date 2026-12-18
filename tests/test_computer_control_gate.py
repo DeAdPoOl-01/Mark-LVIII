@@ -198,7 +198,7 @@ class ComputerControlGateTests(unittest.TestCase):
 
     def test_clear_field_requires_confirmation_and_rechecks_focus(self):
         with (
-            patch.object(control, "_active_input_safety", side_effect=["safe", "safe"]),
+            patch.object(control, "_active_input_safety", side_effect=["safe", "unknown"]),
             patch.object(control.confirm, "request", return_value="pending") as gate,
             patch.object(control, "_clear_field") as clear,
         ):
@@ -206,6 +206,8 @@ class ComputerControlGateTests(unittest.TestCase):
         self.assertEqual(result, "pending")
         gate.assert_called_once()
         self.assertIn("remove all text", gate.call_args.kwargs["detail"])
+        follow_up = gate.call_args.kwargs["run"]()
+        self.assertIn("changed or can no longer be verified", str(follow_up))
         clear.assert_not_called()
 
     def test_clear_field_refuses_protected_or_unknown_focus(self):
@@ -217,7 +219,8 @@ class ComputerControlGateTests(unittest.TestCase):
                     patch.object(control, "_clear_field") as clear,
                 ):
                     result = control.computer_control({"action": "clear_field"})
-                self.assertIn("nothing was cleared", str(result))
+                expected = "manually" if state == "protected" else "nothing was cleared"
+                self.assertIn(expected, str(result))
                 gate.assert_not_called()
                 clear.assert_not_called()
 
