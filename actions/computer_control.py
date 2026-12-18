@@ -515,9 +515,9 @@ def _screen_find(description: str) -> tuple[int, int] | None:
     return None
 
 _RISKY_UI_INTENT = re.compile(
-    r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|"
+    r"\b(send|submit|pay|purchase|buy|delete|remove|post|publish|confirm|ok|okay|yes|agree|accept|continue|proceed|allow|authorize|"
     r"transfer|checkout|order|subscribe|cancel subscription)\b|"
-    r"отправ|послать|удал|стереть|купить|покуп|оплат|плат[её]ж|заказ|"
+    r"\bда\b|\bha\b|отправ|послать|удал|стереть|купить|покуп|оплат|плат[её]ж|заказ|"
     r"оформ|подпис|публиков|опубликов|подтверд|перевод|отмен|"
     r"yubor|jo['’]nat|o['’]chir|sotib|to['’]lov|buyurtma|tasdiq|obuna|bekor",
     re.IGNORECASE,
