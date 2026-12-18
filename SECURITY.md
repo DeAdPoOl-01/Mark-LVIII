@@ -14,7 +14,7 @@
 - Process inspection is read-only; termination requires confirmation, rechecks PID/name/start time immediately before execution, and blocks critical Windows processes.
 - Confirmation requests receive opaque request IDs and produce a rotating JSONL audit trail containing only event metadata and action categories; message bodies, file contents, paths and confirmation details are excluded.
 - Irreversible computer actions use the on-screen confirmation gate. This includes message sending, Enter/submission actions, file deletion and overwrites, risky browser actions, code execution/builds, game installation/update scheduling and delayed shutdown.
-- The coding agent accepts only validated package requirements and project-relative Python/Node entry points. Arbitrary shell commands and inline interpreter code are rejected.
+- The coding agent requires HUD confirmation before building/running a new project or modifying an existing project folder. It accepts only validated package requirements and project-relative Python/Node entry points; arbitrary shell commands and inline interpreter code are rejected.
 - File deletion and overwrites are restricted to approved locations and require confirmation.
 - Archive extraction rejects traversal paths, symbolic links, special files, duplicate entries and oversized payloads; extraction happens in a temporary directory and requires confirmation.
 - Generated file-processor outputs use collision-free names instead of silently replacing prior results. Code-helper edits and overwrites require confirmation.
