@@ -1,6 +1,7 @@
 import os
 import shutil
 import platform
+import stat
 from pathlib import Path
 from datetime import datetime
 
@@ -95,16 +96,59 @@ _SAFE_ROOTS: list[Path] = [
     Path.home(),
 ]
 
+def _is_reparse_point(path: Path) -> bool:
+    """Detect symlinks and Windows junctions/reparse points without following them."""
+    metadata = path.lstat()
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return stat.S_ISLNK(metadata.st_mode) or bool(attributes & reparse_flag)
+
+
 def _is_safe_path(target: Path) -> bool:
-    """Is the given path inside _SAFE_ROOTS? If not, reject the operation."""
+    """Confine paths to the user profile and reject symlink/junction traversal.
+
+    Check lexical path components before resolving them: resolving first would
+    hide a junction or symlink that redirects an operation elsewhere. Missing
+    tail components are allowed for safe file/folder creation.
+    """
     try:
-        resolved = target.resolve()
-        return any(
-            resolved == root.resolve() or resolved.is_relative_to(root.resolve())
-            for root in _SAFE_ROOTS
-        )
+        candidate = Path(os.path.abspath(os.fspath(Path(target).expanduser())))
+        for root in _SAFE_ROOTS:
+            lexical_root = Path(os.path.abspath(os.fspath(root.expanduser())))
+            try:
+                relative = candidate.relative_to(lexical_root)
+            except ValueError:
+                continue
+
+            current = lexical_root
+            for part in relative.parts:
+                current = current / part
+                try:
+                    if _is_reparse_point(current):
+                        return False
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    return False
+
+            resolved_root = lexical_root.resolve(strict=True)
+            resolved_target = candidate.resolve(strict=False)
+            return (
+                resolved_target == resolved_root
+                or resolved_target.is_relative_to(resolved_root)
+            )
+        return False
     except Exception:
         return False
+
+
+def _mutation_block_reason(target: Path) -> str:
+    """Prevent model-driven changes to local credential stores and secret files."""
+    try:
+        from core.sensitive_files import sensitive_file_reason
+        return sensitive_file_reason(target)
+    except Exception:
+        return "could not verify whether this path contains secrets"
 
 def _get_desktop() -> Path:
     if _OS == "Linux":
@@ -233,6 +277,9 @@ def create_file(path: str, name: str = "", content: str = "") -> str:
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         target.parent.mkdir(parents=True, exist_ok=True)
         existed = target.exists()
         previous = None
@@ -255,6 +302,9 @@ def create_folder(path: str, name: str = "") -> str:
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         already = target.exists()
         target.mkdir(parents=True, exist_ok=True)
         # Only offer to undo a folder we actually made. "mkdir -p" on something
@@ -273,6 +323,9 @@ def delete_file(path: str, name: str = "") -> str:
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         if not target.exists():
             return f"Not found: {target.name}"
 
@@ -311,6 +364,10 @@ def move_file(path: str, name: str = "", destination: str = "") -> str:
             return f"Access denied (source): {src}"
         if not _is_safe_path(dst):
             return f"Access denied (destination): {dst}"
+        blocked_src = _mutation_block_reason(src)
+        blocked_dst = _mutation_block_reason(dst)
+        if blocked_src or blocked_dst:
+            return f"Change blocked: protected path ({blocked_src or blocked_dst})."
 
         if dst.is_dir():
             dst = dst / src.name
@@ -375,6 +432,9 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
         target   = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         if not target.exists():
             return f"Not found: {target.name}"
         if not new_name:
@@ -426,6 +486,9 @@ def write_file(path: str, name: str = "", content: str = "",
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        blocked = _mutation_block_reason(target)
+        if blocked:
+            return f"Change blocked: protected path ({blocked})."
         target.parent.mkdir(parents=True, exist_ok=True)
 
         # Snapshot before writing. None means "did not exist", which is a
