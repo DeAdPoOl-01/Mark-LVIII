@@ -405,14 +405,8 @@ def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
         if not target.is_file():
             return f"Not a file: {target.name}"
 
-        # Never disclose files identified as secrets (API keys, tokens,
-        # credentials, private keys, .env files) to the model.
-        try:
-            from core.code_checks import Protection
-            resolved = target.resolve()
-            reason = Protection(resolved.parent).reason(resolved.name)
-        except Exception:
-            return "Read blocked: could not verify whether this file contains secrets."
+                from core.sensitive_files import sensitive_file_reason
+        reason = sensitive_file_reason(target)
         if reason:
             return f"Read blocked: this file is protected ({reason})."
 
