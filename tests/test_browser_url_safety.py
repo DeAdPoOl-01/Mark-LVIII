@@ -46,6 +46,10 @@ class BrowserUrlSafetyTests(unittest.TestCase):
         })
         self.assertTrue(result.startswith("status=failed "), result)
 
+    def test_risky_browser_intent_detection_supports_russian_and_uzbek(self):
+        self.assertTrue(browser_control._needs_browser_confirmation("Оплатить заказ"))
+        self.assertTrue(browser_control._needs_browser_confirmation("To'lovni tasdiqlash"))
+
 
 if __name__ == "__main__":
     unittest.main()
