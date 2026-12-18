@@ -74,7 +74,7 @@ def _read_file(file_path: str) -> tuple[str, str]:
     try:
         resolved = p.resolve()
         if not resolved.is_relative_to(Path.home().resolve()):
-            return "", "Read blocked: code files must be inside your user profile."
+            return "", "Read blocked: path is outside your user profile."
         from core.sensitive_files import sensitive_file_reason
         reason = sensitive_file_reason(resolved)
         if reason:
