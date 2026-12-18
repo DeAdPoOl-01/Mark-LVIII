@@ -10,6 +10,51 @@ from actions import dev_agent as agent
 
 
 class DevAgentSecurityTests(unittest.TestCase):
+    def test_generated_paths_are_confined_to_the_project_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "project"
+            root.mkdir()
+            safe = agent._project_file_path(root, "src/main.py")
+            self.assertEqual(safe, (root / "src" / "main.py").resolve())
+            for unsafe in (
+                "../outside.py",
+                "src/../../outside.py",
+                r"C:\\Users\\Public\\outside.py",
+                r"\\\\server\\share\\outside.py",
+                "/tmp/outside.py",
+            ):
+                with self.subTest(path=unsafe):
+                    with self.assertRaises(ValueError):
+                        agent._project_file_path(root, unsafe)
+
+    def test_generated_paths_cannot_traverse_a_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "project"
+            outside = base / "outside"
+            root.mkdir()
+            outside.mkdir()
+            link = root / "linked"
+            try:
+                link.symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this runner")
+            with self.assertRaises(ValueError):
+                agent._project_file_path(root, "linked/escape.py")
+
+    def test_writer_rejects_path_escape_before_calling_model(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(agent, "_get_model") as get_model:
+            with self.assertRaises(ValueError):
+                agent._write_file(
+                    file_info={"path": "../escape.py"},
+                    project_description="test",
+                    all_files=[],
+                    language="python",
+                    project_dir=Path(tmp),
+                    already_written={},
+                )
+            get_model.assert_not_called()
+
     def test_dependency_options_and_urls_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(agent.subprocess, "run") as run:
             result = agent._install_dependencies(["--index-url=https://evil.invalid"], Path(tmp))
