@@ -1,6 +1,8 @@
 """Browser navigation accepts only ordinary web URLs."""
 
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from actions import browser_control
 
@@ -49,6 +51,28 @@ class BrowserUrlSafetyTests(unittest.TestCase):
     def test_risky_browser_intent_detection_supports_russian_and_uzbek(self):
         self.assertTrue(browser_control._needs_browser_confirmation("Оплатить заказ"))
         self.assertTrue(browser_control._needs_browser_confirmation("To'lovni tasdiqlash"))
+
+    def test_generic_browser_targets_are_ambiguous(self):
+        self.assertTrue(browser_control._needs_browser_confirmation("button"))
+        self.assertTrue(browser_control._needs_browser_confirmation("Кнопка"))
+        self.assertFalse(browser_control._needs_browser_confirmation("Settings"))
+
+    def test_selector_only_browser_click_requires_confirmation(self):
+        session = SimpleNamespace(
+            run=lambda operation: operation,
+            click=lambda selector, text: "clicked",
+        )
+        with (
+            patch.object(browser_control._registry, "get", return_value=session),
+            patch.object(browser_control._registry, "pop_native_url", return_value=None),
+            patch.object(browser_control.confirm, "request", return_value="pending") as gate,
+        ):
+            result = browser_control.browser_control({
+                "action": "click",
+                "selector": "button:nth-child(2)",
+            })
+        self.assertEqual(result, "pending")
+        gate.assert_called_once()
 
 
 if __name__ == "__main__":
