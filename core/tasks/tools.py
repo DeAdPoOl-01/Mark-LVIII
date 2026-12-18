@@ -85,10 +85,26 @@ _DECLS = {
 
 
 def _inside(root: Path, rel: str) -> Path:
-    root = root.resolve()
-    given = Path(str(rel or ""))
-    target = (given if given.is_absolute() else root / given).resolve()
-    if target != root and root not in target.parents:
+    """Resolve a task path without traversing a symlink out of its workspace."""
+    root_path = Path(root).expanduser().absolute()
+    if root_path.is_symlink():
+        raise PermissionError("the task workspace cannot be a symbolic link")
+    given = Path(str(rel or "")).expanduser()
+    candidate = (given if given.is_absolute() else root_path / given).absolute()
+    try:
+        relative = candidate.relative_to(root_path)
+    except ValueError as exc:
+        raise PermissionError("that path is outside this task's folder") from exc
+
+    cursor = root_path
+    for part in relative.parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            raise PermissionError("symbolic links are not allowed in task file paths")
+
+    resolved_root = root_path.resolve()
+    target = cursor.resolve()
+    if target != resolved_root and resolved_root not in target.parents:
         raise PermissionError("that path is outside this task's folder")
     return target
 
