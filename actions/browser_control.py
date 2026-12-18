@@ -98,8 +98,13 @@ def _normalize_url(url: str) -> str:
         return "about:blank"
 
     if "://" not in url:
-        host = url.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
-        if "." not in host and host.casefold() != "localhost" and not host.startswith("["):
+        try:
+            host = (urlsplit("//" + url).hostname or "").casefold()
+        except ValueError:
+            host = ""
+        if "." not in host and host != "localhost" and not host:
+            raise ValueError("The web address must include a valid host.")
+        if "." not in host and host != "localhost" and not host.startswith("["):
             url = url + ".com"
         url = "https://" + url
 
