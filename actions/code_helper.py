@@ -51,10 +51,7 @@ def _clean_code(text: str) -> str:
 def _safe_user_output_path(path: Path) -> Path:
     """Keep generated or edited code under the user profile and off symlinks."""
     home_lex = Path.home().expanduser().absolute()
-    candidate = Path(path).expanduser()
-    if not candidate.is_absolute():
-        candidate = DESKTOP / candidate
-    candidate = candidate.absolute()
+    candidate = Path(path).expanduser().absolute()
     try:
         relative = candidate.relative_to(home_lex)
     except ValueError as exc:
