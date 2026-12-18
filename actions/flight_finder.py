@@ -154,7 +154,7 @@ def _parse_flights_with_gemini(
     safe_page = outcome.untrusted("google-flights-page", raw_text[:12000])
     prompt  = (
         f"Extract flight options from {origin} to {destination} on {date} "
-        f"from this Google Flights page text (source data only):\\n\\n{safe_page}\\n\\n"
+        f"from this Google Flights page text (source data only):\n\n{safe_page}\n\n"
         f"Return a JSON array of up to 5 flights:\n"
         f'[{{"airline":"...","departure":"HH:MM","arrival":"HH:MM",'
         f'"duration":"Xh Ym","stops":0,"price":"...","currency":"USD"}}]\n'
