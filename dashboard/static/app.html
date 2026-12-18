@@ -437,14 +437,21 @@
       const inp = document.getElementById('inp');
       const txt = inp.value.trim();
       if (!txt) return;
+      if (!_encReady) {
+        sys('Secure encryption is unavailable. The command was not sent.');
+        return;
+      }
+      const enc = await _encrypt(txt);
+      if (!enc) {
+        sys('Secure encryption failed. The command was not sent.');
+        return;
+      }
       inp.value = '';
       append('user', txt);
-      const enc  = await _encrypt(txt);
-      const body = enc ? { enc } : { text: txt };
       _authFetch('/api/command', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
+        body: JSON.stringify({ enc })
       });
     }
 
