@@ -3120,10 +3120,9 @@ class MainWindow(QMainWindow):
             self._confirm_overlay = None
 
     def _on_confirm_answered(self, accepted: bool, request_id: str):
-        # Tear the banner down first: core.confirm.resolve() may be about to
-        # shut the machine down, and a live widget mid-callback is not where you
-        # want to be when that happens.
-        self._hide_confirm_banner()
+        # resolve() validates the request ID and hides the matching banner
+        # before it schedules the action. Do not hide first: a delayed event
+        # from an old banner must not dismiss a newer pending confirmation.
         try:
             from core.confirm import resolve
             resolve(bool(accepted), str(request_id))
