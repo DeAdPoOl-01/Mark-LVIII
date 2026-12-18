@@ -476,6 +476,7 @@ def _fix_files(
     updated_codes: dict[str, str] = {}
 
     for fix_path in files_to_fix:
+        full_path = _project_file_path(project_dir, fix_path)
         current_code = file_codes.get(fix_path, "")
 
         other_ctx = ""
@@ -521,7 +522,6 @@ Fixed code for {fix_path}:"""
             response = model.generate_content(prompt)
             fixed = _strip_fences(response.text)
 
-            full_path = _project_file_path(project_dir, fix_path)
             full_path.parent.mkdir(parents=True, exist_ok=True)
             full_path.write_text(fixed, encoding="utf-8")
 
